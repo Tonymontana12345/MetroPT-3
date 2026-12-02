@@ -7,8 +7,8 @@
 | 읽는 순서 | 코드에서 찾을 이름 | 역할 |
 |---|---|---|
 | 1 | `Inspection.start` → `start_pending` → `run` | 요청을 접수하고 미완료 점검을 시각 순서대로 실행 |
-| 2 | `advance` → `process_rows` → [`store_scored_batch`](../program/database.py#L435) | 미처리 센서값을 한 묶음 읽고 관측별 점수와 작업 진도를 함께 저장 |
-| 3 | [`finish_inspection`](../program/database.py#L444) → `store_inspection_events` → `save_period_result` | 점검 마감, 이벤트와 점검별 지속시간 저장, 구간 판정 저장 |
+| 2 | `advance` → `process_rows` → [`store_scored_batch`](../program/database.py#L403) | 미처리 센서값을 한 묶음 읽고 관측별 점수와 작업 진도를 함께 저장 |
+| 3 | [`finish_inspection`](../program/database.py#L412) → `store_inspection_events` → `save_period_result` | 점검 마감, 이벤트와 점검별 지속시간 저장, 구간 판정 저장 |
 | 4 | `interval_history`, `event_snapshots`, `report_evidence` | 보고서에 필요한 그래프, 이벤트 목록, 주의·경보 진입 근거 조회 |
 
 **시각을 읽는 법.** `as_of`는 선택한 보고서의 점검 기준 시각, `reading_time`은 그 점검에 포함된 마지막 센서 관측 시각이다. `score_time`은 CNN이 원점수를 실제로 새로 계산한 시각이다. `confirmed_until`은 해당 보고서에서 특정 이벤트의 지속시간을 어디까지 확인했는지 나타낸다.
@@ -39,7 +39,7 @@
 | 62 | `SELECT as_of` · `inspection_snapshots` | 없음 | 가장 오래된 미완료 요청 시각 한 개를 반환한다. |
 | 65 | `UPDATE` · `inspection_checkpoint` | 없음 | 대기 요청이 모두 처리되면 작업 상태를 완료로 기록한다. |
 | 68 | `SELECT history_ready` · `inspection_checkpoint` | 없음 | 초기 과거 데이터 적재가 끝났는지 읽는다. |
-| 76 | `executemany(INSERT_SQL)` · `raw_sensor_data` | 여러 CSV 행. 행마다 원본 행 번호, 시각, 센서값들 | 과거 관측을 일괄 저장한다. 이미 저장한 시각은 건너뛴다. [INSERT 정의](../program/database.py#L47) |
+| 76 | `executemany(INSERT_SQL)` · `raw_sensor_data` | 여러 CSV 행. 행마다 원본 행 번호, 시각, 센서값들 | 과거 관측을 일괄 저장한다. 이미 저장한 시각은 건너뛴다. [INSERT 정의](../program/database.py#L48) |
 | 78 | `UPDATE` · `inspection_checkpoint` | 없음 | 과거 데이터 준비 완료와 점수 계산 시작을 기록한다. |
 | 84 | `UPDATE` · `inspection_checkpoint` | 오류 메시지 | 작업 상태와 오류 내용을 저장한다. |
 | 89 | `SELECT *` · `inspection_checkpoint` | 없음 | 마지막 처리 시각과 직전 계산 상태를 읽는다. |
@@ -68,8 +68,8 @@
 | `segment` | 끝 시각, 종료 사유, 종료 확인 시각(선택) | 시작·끝·지속 초·종료 사유 등을 담은 구간 하나를 반환한다. |
 | `observe` | 관측 시각, 조건 충족 여부, 단계, 데이터 단절 여부, 이어짐 표시 | 관측 하나를 반영해 구간을 열거나 유지하거나 닫는다. 단절 시에는 직전 관측 시각에서 닫는다. |
 | `segments` | 없음 | 종료된 구간과 마지막 관측까지 진행 중인 구간을 목록으로 반환한다. |
-| `interval_history` | DB, 시작·끝 시각, 그래프 점 포함 여부 | 구간 직전과 구간 내 점수 행을 읽어 요약을 반환한다. |
-| `summarize_interval` | 구간 내 행들, 직전 한 행, 시작 시각, 그래프 점 포함 여부 | 점수 추이, 주의·경보 구간, 80점 이상 구간, 구간 판정, 신규 구간 수와 이전부터 지속 여부를 반환한다. |
+| `interval_history` | DB, 시작·끝 시각, 그래프 점 포함 여부, 판정 규칙(선택) | 구간 직전과 구간 내 점수 행을 읽어 요약을 반환한다. |
+| `summarize_interval` | 구간 내 행들, 직전 한 행, 시작 시각, 그래프 점 포함 여부, 판정 규칙(선택) | 점수 추이, 주의·경보 구간, 80점 이상 구간, 구간 판정, 신규 구간 수와 이전부터 지속 여부를 반환한다. |
 | `finish` (내부 함수) | 주의·경보 구간, 끝 시각, 종료 사유 | 해당 구간에 종료 시각과 지속 초, 종료 사유를 기입한다. |
 
 | 소스 줄 | SQL 동작과 대상 | 입력 | 결과 또는 조회 목적 |
@@ -83,7 +83,7 @@
 
 | 함수 | 입력 | 반환값 또는 동작 |
 |---|---|---|
-| `store_inspection_events` | DB, 점검 기준 시각, 점검 구간 시작 시각 | 점수 80 이상과 COMP 점검 신호를 각각 추적한다. 이벤트 본체, 점검 정보, 점검별 이벤트 기록을 저장한다. 반환값은 없다. |
+| `store_inspection_events` | DB, 점검 기준 시각, 점검 구간 시작 시각, 규칙 버전(선택) | 해당 버전의 주의 기준점수 이상과 COMP 점검 신호를 각각 추적한다. 이벤트 본체, 점검 정보, 점검별 이벤트 기록을 저장한다. 반환값은 없다. |
 | `event_snapshots` | DB, 선택한 점검 기준 시각 | 해당 점검의 이벤트 목록을 반환한다. 각 항목에 ID, 종류, 시작 시각, 확인 종료 시각, 누적 지속 초, 종료 사유, 규칙 버전이 들어간다. |
 
 | 소스 줄 | SQL 동작과 대상 | 입력 | 결과 또는 기록 목적 |
@@ -107,7 +107,7 @@
 | 함수 | 입력 | 반환값 또는 동작 |
 |---|---|---|
 | `comp_evidence` | DB, 확인할 관측 시각 | 네 아날로그 센서가 같은 값을 유지한 시작 시각, 지속 초, 그동안 COMP가 전환된 횟수를 반환한다. |
-| `report_evidence` | DB, 그래프 시작 시각, 점검의 마지막 관측 시각 | 표시 기간과 겹치는 주의·경보 진입 목록을 반환한다. 진입 당시의 점수, 성립한 점수 조건의 유지 시간과 범위, 해당되는 COMP 근거를 담는다. 마지막 관측이 없으면 빈 목록이다. |
+| `report_evidence` | DB, 그래프 시작 시각, 점검의 마지막 관측 시각, 판정 규칙(선택) | 표시 기간과 겹치는 주의·경보 진입 목록을 반환한다. 진입 당시의 점수, 성립한 점수 조건의 유지 시간과 범위, 해당되는 COMP 근거를 담는다. 마지막 관측이 없으면 빈 목록이다. |
 
 | 소스 줄 | SQL 동작과 대상 | 입력 | 결과 또는 조회 목적 |
 |---|---|---|---|

@@ -9,7 +9,7 @@
 | 점수가 80을 넘었는데도 왜 정상인가? | [3. 점검과 경보 판정](#inspection) |
 | 같은 이벤트인데 보고서마다 왜 지속시간이 다른가? | [4. 이벤트와 보고서 이력](#events) |
 | 그래프의 파란 띠와 빨간 점은 무엇을 비교하는가? | [5. 보고서와 센서 조사](#sensors) |
-| 화면과 LangGraph는 서버에 어떤 값을 넘기는가? | [6. HTTP API와 LangGraph 도구](#api) |
+| HTTP API, 보고서 질문, MCP 도구는 어디에 등록하는가? | [6. HTTP API와 LangGraph·MCP 도구](#api) |
 
 <a id="replay"></a>
 
@@ -56,7 +56,7 @@ print(MetroPTScorer().score(window))
 
 ## 3. 점검과 경보 판정
 
-**AI 점검 실행**은 점검 창을 열고, 창 안의 **점검**은 현재 시연 시각으로 요청을 접수한다. **30분마다 점검**을 켜면 시연 시각이 예약 시각을 지날 때마다 점검을 접수한다. 예약 점검의 보고서 구간은 해당 30분이다. 수동 점검은 직전 완료 점검 이후, 첫 수동 점검은 통상 시연 시작부터 표시한다. 최초 추론에 필요한 4월 11일 이후 이력과 보고서에 표시하는 구간의 시작은 다를 수 있다. [점검 실행 함수·SQL](inspection-internals.md) · [구간 시작 계산](../program/database.py#L417)
+**AI 점검 실행**은 점검 창을 열고, 창 안의 **점검**은 현재 시연 시각으로 요청을 접수한다. **30분마다 점검**을 켜면 시연 시각이 예약 시각을 지날 때마다 점검을 접수한다. 예약 점검의 보고서 구간은 해당 30분이다. 수동 점검은 직전 완료 점검 이후, 첫 수동 점검은 통상 시연 시작부터 표시한다. 최초 추론에 필요한 4월 11일 이후 이력과 보고서에 표시하는 구간의 시작은 다를 수 있다. [점검 실행 함수·SQL](inspection-internals.md) · [구간 시작 계산](../program/report_queries.py#L53)
 
 | 판정 대상 | 조건과 출력 |
 |---|---|
@@ -72,7 +72,7 @@ print(MetroPTScorer().score(window))
 
 ## 4. 이벤트와 보고서 이력
 
-점수가 마감 시각까지 저장되면 `finish_inspection()`이 점검 완료를 기록하고, `store_inspection_events()`가 이벤트를 생성·재사용한 뒤 구간 판정을 저장한다. 이 마감 작업은 한 SQLite 트랜잭션 안에서 처리된다. [마감 호출 순서](../program/database.py#L444) · [이벤트 함수·SQL](inspection-internals.md)
+점수가 마감 시각까지 저장되면 `finish_inspection()`이 점검 완료를 기록하고, `store_inspection_events()`가 이벤트를 생성·재사용한 뒤 구간 판정을 저장한다. 이 마감 작업은 한 SQLite 트랜잭션 안에서 처리된다. [마감 호출 순서](../program/database.py#L412) · [이벤트 함수·SQL](inspection-internals.md)
 
 | 저장 위치 | 어느 질문에 답하나 |
 |---|---|
@@ -90,7 +90,7 @@ print(MetroPTScorer().score(window))
 
 09:50 보고서에서는 09:21:32에 보정점수가 기준 아래로 내려갔음을 알 수 있다. 09:20 보고서를 다시 열면 해당 점검에 보존한 20초가 표시된다. [SQLite 테이블 정의](../db_table/schema.sql)
 
-기존 완료 점검에 이벤트 기록이 빠져 있으면 DB 준비 단계에서 저장된 점수를 사용해 보완한다. [기존 이력 처리](../program/database.py#L180)
+기존 완료 점검에 이벤트 기록이 빠져 있으면 DB 준비 단계에서 저장된 점수를 사용해 보완한다. [기존 이력 처리](../program/database.py#L181)
 
 <a id="sensors"></a>
 
@@ -113,7 +113,7 @@ print(MetroPTScorer().score(window))
 
 <a id="api"></a>
 
-## 6. HTTP API와 LangGraph 도구
+## 6. HTTP API와 LangGraph·MCP 도구
 
 ### 기능을 바꿀 때 열 파일
 
@@ -125,6 +125,13 @@ print(MetroPTScorer().score(window))
 | 보고서 SQL 변경 | [report_queries.py](../program/report_queries.py) | 같은 SQLite 읽기 트랜잭션에서 판정, 구간별 관측, 직전 점검과의 차이 조회 |
 | 센서 비교 계산 변경 | [sensor_reference.py](../program/sensor_reference.py) | 관측과 기준 표본 → 센서 이탈 통계와 오일 온도 연속 초과시간 |
 | 점검 규칙 개정 | [score_rules.py](../program/score_rules.py) | 새 버전을 등록하고 활성 버전을 지정한다. 완료 보고서는 배치에 저장된 규칙 버전과 구간 판정을 읽는다. 초기 버전 보고서에서 판정 기록이 빠진 경우에는 당시 규칙으로 복원한다. |
+
+| 질문 유형 | 사용할 도구 | 필요한 선택 |
+|---|---|---|
+| 이번 점검의 판정과 이유 (`verdict`) | `get_report_verdict` | 보고서 |
+| 직전 점검과의 차이 (`compare`) | `get_report_comparison` | 보고서 |
+| 정상 범위를 벗어난 센서 (`sensors`) | `get_sensor_evidence` | 보고서와 이벤트 |
+| 오일 온도 상한 초과량과 지속시간 (`oil`) | `get_sensor_evidence` | 보고서와 이벤트 |
 
 예를 들어 현재 센서 조회로 답할 수 있는 질문을 더할 때는 `QUESTIONS`에 기존 도구와 필요한 요약 함수를 연결한다. 분류 프롬프트, 이벤트 선택 안내, 답변의 출처는 등록 정보에서 결정된다. 질문 입력 검증은 `report_chat.py`, 실행 순서는 `report_graph.py`, 제공자별 인증과 호출은 `report_llm.py`가 담당한다.
 
@@ -144,7 +151,7 @@ print(MetroPTScorer().score(window))
 | `GET /api/inspection-report` | 선택 입력 `as_of`. 생략하면 최근 완료 점검 | 시각 목록, 점수 추이, 구간 판정, 이벤트와 진입 근거. 완료 점검이 하나도 없으면 빈 보고서, 완료 이력이 있으나 지정한 시각을 찾지 못하면 404 |
 | `GET /api/report-comparison` | 필수 입력 `as_of`. 직전 완료 점검은 서버에서 선택 | 두 점검의 구간 판정, 현재 보고서에 포함된 구간 중 이전 점검 후 새로 시작한 횟수와 시각, 공통 이벤트 ID별 누적 지속 초와 차이. 첫 보고서이면 `previous=null`. |
 | `GET /api/event-sensors` | 필수 입력 `as_of`, `event_id` | 점검 당시 센서 근거. 성공·실패 조건은 아래 예시 참고 |
-| `POST /api/report-chat` | JSON에 `question`(1~2000자), 완료 보고서 `as_of`, 선택한 점수 구간의 `event_id`(생략 또는 null 가능) | 질문·시각·구간, `provider`, `model`, `answer`, 근거 종류 `source`, 처리 상태 `status`를 반환한다. 상태는 `answered`, `needs_event`, `unsupported` 중 하나다. 입력·설정 오류는 400, 없는 보고서·구간은 404, JSON 외 형식은 415, 모델·도구 호출 실패는 502다. |
+| `POST /api/report-chat` | JSON에 `question`(1~2000자), 완료 보고서 `as_of`, 선택한 점수 구간의 `event_id`(생략 또는 null 가능) | 질문·시각·구간, `provider`, `model`, `answer`, 근거 종류 `source`, 답변 근거로 쓴 구간 `source_event_id`(보고서 전체이면 null), 처리 상태 `status`를 반환한다. 상태는 `answered`, `needs_event`, `unsupported` 중 하나다. 입력·설정 오류는 400, 없는 보고서·구간은 404, JSON 외 형식은 415, 모델·도구 호출 실패는 502다. |
 | `GET /api/llm-settings` | 로컬 설정 창 열기 | `provider`, `model`, 키가 설정된 제공자 목록 `configured` |
 | `POST /api/llm-settings` | JSON에 `provider`, `model`, `api_key`. 기존 키가 있으면 키 생략 가능 | 프로젝트의 `env/.env`에 저장하고 공개 설정값 반환. 로컬 접근 제한은 403, 잘못된 요청은 400, JSON 외 형식은 415 |
 

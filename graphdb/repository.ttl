@@ -1,0 +1,13 @@
+@prefix rep: <http://www.openrdf.org/config/repository#> .
+@prefix sr: <http://www.openrdf.org/config/repository/sail#> .
+@prefix sail: <http://www.openrdf.org/config/sail#> .
+@prefix gdb: <http://www.ontotext.com/config/graphdb#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+[] a rep:Repository ;
+   rep:repositoryID "metropt3" ;
+   rdfs:label "MetroPT-3 설비와 센서" ;
+   rep:repositoryImpl [
+       rep:repositoryType "graphdb:SailRepository" ;
+       sr:sailImpl [ sail:sailType "graphdb:Sail" ; gdb:ruleset "empty" ]
+   ] .

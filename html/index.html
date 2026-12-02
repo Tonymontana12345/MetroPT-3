@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MetroPT-3 설비 상태 모니터</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M4 17V7l8-4 8 4v10l-8 4-8-4Z"/><path d="m8 14 4 2 4-2M8 10l4 2 4-2"/></svg>
+        </div>
+        <div><strong>MetroPT-3</strong><span>설비 상태 모니터</span></div>
+        <button id="llmSettingsButton" class="gear-button" type="button" aria-label="보고서 LLM 설정" title="보고서 LLM 설정" aria-haspopup="dialog">⚙</button>
+      </div>
+
+      <button class="ai-button" id="openAiButton" type="button">
+        <span class="spark" aria-hidden="true">✦</span>
+        AI 점검 실행
+        <span aria-hidden="true">→</span>
+      </button>
+
+      <nav aria-label="주 메뉴">
+        <a class="nav-item active" href="#dashboard"><span>▦</span>실시간 현황</a>
+        <a class="nav-item" href="#trend"><span>⌁</span>센서 추이</a>
+        <button class="nav-item nav-button" id="modelInfoButton" type="button"><span>◎</span>AI 모델 정보</button>
+      </nav>
+
+      <div class="sidebar-note">
+        <span class="live-dot"></span>
+        <div><strong>시연 모드</strong><span>2020-05-30 기준</span></div>
+      </div>
+    </aside>
+
+    <main class="main-content" id="dashboard">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">AIR PRODUCTION UNIT · APU-01</p>
+          <h1>압축공기 설비 운영 현황</h1>
+        </div>
+        <div class="topbar-right">
+          <button class="button" id="openReportButton" type="button" aria-haspopup="dialog">보고서 보기 <span class="analysis-level" id="reportButtonLevel" hidden></span></button>
+          <div class="sync-status"><span class="live-dot"></span><span>DB 동기화</span></div>
+          <div class="sim-clock">
+            <span>시뮬레이션 시각</span>
+            <strong id="simulatedTime">2020-05-30 08:50:00</strong>
+          </div>
+        </div>
+      </header>
+
+      <div class="error-banner" id="errorBanner" role="alert" hidden></div>
+
+      <section class="control-strip" aria-label="데이터 재생 제어">
+        <div class="replay-copy">
+          <div class="replay-icon" aria-hidden="true">▶</div>
+          <div><strong>데이터 재생기</strong><span>DB에 센서 데이터를 시간순으로 적재합니다.</span></div>
+        </div>
+        <div class="progress-area">
+          <div class="progress-meta"><span id="replayStatus">재생 준비</span><span id="replayCount">0행 재생</span></div>
+          <div class="progress-track"><div class="progress-fill" id="replayProgress"></div></div>
+        </div>
+        <div class="control-buttons">
+          <button class="button primary" id="startButton" type="button">▶ 재생</button>
+          <button class="button" id="pauseButton" type="button">Ⅱ 일시정지</button>
+          <button class="button ghost" id="resetButton" type="button">↺ 초기화</button>
+        </div>
+      </section>
+
+      <section class="status-banner" id="inspectionBanner">
+        <div class="status-copy"><span>최근 AI 점검 · 구간 판정</span><strong id="bannerLevel">실행 전</strong></div>
+        <div class="status-separator"></div>
+        <div class="status-detail"><span>데이터 기준</span><strong id="dataAsOf">—</strong></div>
+        <div class="status-detail"><span>DB 누적 행</span><strong id="totalRows">—</strong></div>
+        <span class="status-pill" id="statePill">READY</span>
+      </section>
+
+      <section class="panel analysis-card" aria-labelledby="analysisHeading">
+        <div class="panel-header"><h2 id="analysisHeading">AI 점검 · 구간 판정</h2><strong class="analysis-level" id="analysisLevel">실행 전</strong></div>
+        <div class="analysis-metrics">
+          <div><span>CNN 원점수</span><strong id="analysisCnn">—</strong></div>
+          <div><span>보정점수</span><strong id="analysisAdjusted">—</strong></div>
+          <div><span>센서 응답 점검 · COMP</span><strong id="analysisComp">—</strong></div>
+        </div>
+        <p id="analysisMessage">점검 창에서 수동 점검 또는 30분마다 점검을 선택하세요.</p>
+        <small id="analysisTime"></small>
+      </section>
+
+      <section class="kpi-grid" aria-label="주요 센서">
+        <article class="kpi-card teal">
+          <div class="kpi-head"><span>토출 압력 · TP2</span><span class="tag">bar</span></div>
+          <div class="kpi-value"><strong id="valueTP2">—</strong><small>bar</small></div>
+          <div class="mini-line" id="sparkTP2"></div>
+          <p><span class="good-dot"></span>최신 DB 측정값</p>
+        </article>
+        <article class="kpi-card blue">
+          <div class="kpi-head"><span>저장조 압력 · TP3</span><span class="tag">bar</span></div>
+          <div class="kpi-value"><strong id="valueTP3">—</strong><small>bar</small></div>
+          <div class="mini-line" id="sparkTP3"></div>
+          <p><span class="good-dot"></span>최신 DB 측정값</p>
+        </article>
+        <article class="kpi-card amber">
+          <div class="kpi-head"><span>오일 온도</span><span class="tag">°C</span></div>
+          <div class="kpi-value"><strong id="valueOil">—</strong><small>°C</small></div>
+          <div class="mini-line" id="sparkOil"></div>
+          <p><span class="good-dot"></span>최신 DB 측정값</p>
+        </article>
+        <article class="kpi-card violet">
+          <div class="kpi-head"><span>모터 전류</span><span class="tag">A</span></div>
+          <div class="kpi-value"><strong id="valueMotor">—</strong><small>A</small></div>
+          <div class="mini-line" id="sparkMotor"></div>
+          <p><span class="good-dot"></span>최신 DB 측정값</p>
+        </article>
+      </section>
+
+      <section class="content-grid" id="trend">
+        <article class="panel chart-panel">
+          <div class="panel-header">
+            <div><p class="eyebrow">SENSOR TREND</p><h2>최근 24시간 센서 추이</h2></div>
+            <div class="legend"><span><i class="legend-line tp2"></i>TP2</span><span><i class="legend-line tp3"></i>TP3</span></div>
+          </div>
+          <div class="chart-wrap" id="mainChart" aria-label="TP2와 TP3 센서 추이 차트"></div>
+          <p class="chart-caption">30분 단위 평균 · 시뮬레이션 시각 이후 데이터는 조회하지 않음</p>
+        </article>
+
+        <article class="panel activity-panel">
+          <div class="panel-header"><div><p class="eyebrow">SYSTEM ACTIVITY</p><h2>시스템 활동</h2></div><span class="small-badge">LIVE</span></div>
+          <div id="activityList" class="activity-list"></div>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <div class="modal-backdrop" id="aiModal" hidden>
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-top">
+        <div class="modal-title-wrap"><div class="modal-icon">✦</div><div><p class="eyebrow">AI INSPECTION SYSTEM</p><h2 id="modalTitle">AI 점검 시스템</h2></div></div>
+        <button class="close-button" id="closeModalButton" type="button" aria-label="닫기">×</button>
+      </div>
+      <div id="modelInformation">
+        <div class="model-grid">
+          <div class="model-summary">
+            <span>모델명</span><strong id="modelName">CNN Autoencoder</strong><p id="modelType">정상 패턴 학습 기반 시계열 이상탐지</p>
+          </div>
+          <dl class="model-details">
+            <div><dt>학습 날짜</dt><dd id="trainRange">—</dd></div>
+            <div><dt>Validation 날짜</dt><dd id="validationRange">—</dd></div>
+            <div><dt>예측 시작 날짜</dt><dd id="testRange">—</dd></div>
+            <div><dt>입력 단위</dt><dd id="inputWindow">—</dd></div>
+          </dl>
+        </div>
+        <div id="modelMore">
+          <div class="explain-block"><span>판단 원리</span><p id="decisionPrinciple">—</p></div>
+          <div class="explain-block"><span>결과 해석</span><p id="outputMeaning">—</p></div>
+          <div class="explain-block warning"><span>한계와 주의사항</span><p id="limitation">—</p></div>
+        </div>
+      </div>
+      <section class="score-legend" aria-labelledby="scoreLegendTitle">
+        <h3 id="scoreLegendTitle">보정점수 판정 기준</h3>
+        <p>COMP 점검 시 CNN 원점수에 <span data-rule="comp_bonus">—</span>점을 더합니다. 최대 <span data-rule="max_score">—</span>점입니다.</p>
+        <ul>
+          <li><strong class="analysis-level" data-level="정상">정상</strong><span>COMP 점검이 꺼져 있고, <span data-rule="watch_threshold">—</span>점 미만이거나 주의 지속시간에 도달하기 전</span></li>
+          <li><strong class="analysis-level" data-level="관찰">관찰</strong><span>점검 구간에서 보정점수 <span data-rule="watch_threshold">—</span>점 이상이 <span data-rule="observe_runs">—</span>회 이상 반복되고, 주의·경보 이력이 없는 경우</span></li>
+          <li><strong class="analysis-level" data-level="주의">주의</strong><span><span data-rule="watch_threshold">—</span>점 이상이 <span data-rule="watch_minutes">—</span>분 이상 지속되거나 COMP 점검이 켜진 경우</span></li>
+          <li><strong class="analysis-level" data-level="경보">경보</strong><span><span data-rule="alarm_threshold">—</span>점 이상이 <span data-rule="alarm_minutes">—</span>분을 초과해 지속된 경우</span></li>
+        </ul>
+        <p>지속시간 조건은 새 CNN 점수가 나올 때 확인하며, 경보를 우선 표시합니다.</p>
+      </section>
+      <div class="notice-card">
+        <span class="analysis-level" id="inspectionBadge">실행 전</span>
+        <div><strong id="inspectionNoticeTitle">구간 판정</strong><p id="inspectionNoticeText">60개 연속 관측으로 첫 점수를 계산합니다.</p></div>
+      </div>
+      <section class="inspection-flow" id="inspectionFlow" hidden>
+        <div class="inspection-flow-head"><h3 id="inspectionFlowTitle">점검 진행</h3><strong id="inspectionProgressText"></strong></div>
+        <progress id="inspectionProgress" aria-label="과거 구간 점검 진행"></progress>
+        <div class="inspection-scope">
+          
+          <div><span>점검 기준 시각</span><strong id="inspectionAsOf">—</strong></div>
+          <div><span>CNN 원점수</span><strong id="modalCnn">—</strong></div>
+          <div><span>보정점수</span><strong id="modalAdjusted">—</strong></div>
+          <div><span>보정점수 <span data-rule="watch_threshold">—</span>점 이상 지속시간</span><strong id="modalWatchDuration">—</strong></div>
+        </div>
+      </section>
+      <div class="modal-actions">
+        <div><span id="runIdText">실행 전</span><p id="scheduleStatus" aria-live="polite"></p></div>
+        <div class="inspection-buttons">
+          <button class="button primary" id="recordAnalysisButton" type="button">점검</button>
+          <button class="button" id="scheduleButton" type="button" aria-pressed="false" disabled>30분마다 점검</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <dialog id="sensorReport" aria-labelledby="sensorReportTitle">
+    <header class="modal-top">
+      <h2 id="sensorReportTitle">MetroPt3 보고서</h2>
+      <button id="closeReport" class="close-button" aria-label="보고서 닫기" type="button">×</button>
+    </header>
+    <section class="report-readings" aria-label="보고서 측정값">
+      <label for="reportTime">보고서 기준 시각</label>
+      <select id="reportTime"></select>
+      <div class="report-score-head">
+        <strong>구간 판정</strong><span class="analysis-level" id="reportPeriodLevel">점검 전</span>
+      </div>
+      <p id="reportScores"></p>
+      <figure class="report-score-figure">
+        <figcaption>점검 구간 점수 추이 <span id="reportChartRange"></span></figcaption>
+        <div class="report-level-key" role="group" aria-label="판정 단계 범례">
+          <strong>판정 단계</strong>
+          <span class="analysis-level" data-level="정상">정상</span>
+          <span class="analysis-level" data-level="관찰">관찰</span>
+          <span class="analysis-level" data-level="주의">주의</span>
+          <span class="analysis-level" data-level="경보">경보</span>
+        </div>
+        <div id="reportScoreChart"></div>
+        <div class="legend" id="reportLegend"><span><i class="legend-line"></i>CNN 원점수</span><span><i class="legend-line adjusted-line"></i>보정점수</span><span><i class="legend-line crossing-band"></i><span data-rule="watch_threshold">—</span>점 이상 구간</span><span><i class="legend-line watch-band"></i>주의 구간</span><span><i class="legend-line alarm-band"></i>경보 구간</span></div>
+      </figure>
+      <section id="reportRuns" hidden aria-labelledby="reportRunsTitle">
+        <div class="timeline-heading">
+          <h3 id="reportRunsTitle">보정점수 <span data-rule="watch_threshold">—</span>점 이상 타임라인</h3>
+          <strong id="reportRunCount"></strong>
+        </div>
+        <p id="reportCrossings"></p>
+        <div id="reportRunRows"></div>
+        <details class="timeline-rules"><summary>판정 기준</summary>
+          한 점검에서 <span data-rule="observe_runs">—</span>회 이상 반복되면 관찰입니다. 주의는 <span data-rule="watch_threshold">—</span>점 이상이 연속 <span data-rule="watch_minutes">—</span>분 이상 유지된 것을 새 CNN 점수로 확인하거나 COMP 점검이 켜질 때 표시합니다.
+        </details>
+        <section id="eventSensors" hidden aria-labelledby="eventSensorsTitle">
+          <h3 id="eventSensorsTitle">구간 센서 실측값</h3>
+          <p id="eventSensorRange" role="status"></p>
+          <div id="eventSensorCharts"></div>
+        </section>
+      </section>
+      <section id="reportAlertHistory" hidden aria-labelledby="reportAlertTitle">
+        <h3 id="reportAlertTitle">구간 내 주의·경보 이력</h3>
+        <p id="reportAlertSummary"></p>
+        <div id="reportAlertRows"></div>
+      </section>
+      <section class="report-evidence" aria-labelledby="reportEvidenceTitle" hidden>
+        <h3 id="reportEvidenceTitle">판정 근거</h3>
+        <div id="reportEvidence"></div>
+      </section>
+      <p id="reportSampleTime"></p>
+      <a id="liveReportLink" href="http://127.0.0.1:8000/#report" hidden>실제 센서 보고서 열기</a>
+      <dl id="reportReadings"></dl>
+    </section>
+    <section class="report-chat" aria-labelledby="reportQuestionLabel">
+      <label id="reportQuestionLabel" for="reportQuestion">이 보고서에 질문하기</label>
+      <p id="chatAvailability">AI 답변 연결 전입니다. 입력한 질문은 이 페이지에서 보고서별로 확인할 수 있습니다.</p>
+      <div id="reportMessages" role="log" aria-label="이 보고서의 대화"></div>
+      <form id="reportQuestionForm" class="report-composer">
+        <input id="reportQuestion" type="text" maxlength="2000" autocomplete="off" aria-describedby="chatAvailability" placeholder="질문을 입력하세요">
+        <button id="sendReportQuestion" class="button primary" type="submit" disabled>전송</button>
+      </form>
+    </section>
+  </dialog>
+
+  <dialog id="llmSettings" aria-labelledby="llmSettingsTitle">
+    <header class="modal-top"><h2 id="llmSettingsTitle">보고서 LLM 설정</h2>
+      <button id="settingsClose" class="close-button" aria-label="설정 닫기" type="button">×</button>
+    </header>
+    <form id="settingsForm" autocomplete="off">
+      <p class="settings-intro">점검 보고서의 소견 작성에 사용할 모델을 지정합니다.</p>
+      <fieldset id="settingsFields">
+        <label for="llmProvider">제공자</label>
+        <select id="llmProvider"><option>OpenAI</option><option>Anthropic</option></select>
+        <label for="llmModel">모델 ID</label>
+        <input id="llmModel" required maxlength="128" spellcheck="false" placeholder="사용할 모델 ID 입력">
+        <label for="llmKey">API 키 <span id="llmKeyStatus"></span></label>
+        <input id="llmKey" type="password" maxlength="2048" autocomplete="new-password" spellcheck="false">
+        <small>모델과 입력한 키는 metropt_demo/env/.env에 저장됩니다.</small>
+      </fieldset>
+      <footer><span id="settingsMessage" role="status"></span><button id="settingsSave" class="button primary" type="submit">저장</button></footer>
+    </form>
+  </dialog>
+  <script src="event-sensors.js"></script>
+  <script src="app.js"></script>
+  <script src="settings.js"></script>
+</body>
+</html>

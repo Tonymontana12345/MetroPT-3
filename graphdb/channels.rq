@@ -1,0 +1,12 @@
+PREFIX metro: <urn:metropt3:>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+
+SELECT ?equipment ?channel ?meaning ?unit ?table ?column
+FROM <urn:metropt3:catalog>
+WHERE {
+  ?asset metro:hasChannel ?channel ; rdfs:label ?equipment .
+  ?channel rdfs:label ?meaning ; metro:sqliteColumn ?column .
+  OPTIONAL { ?channel metro:unit ?unit }
+  metro:SensorCatalog metro:sqliteTable ?table .
+}
+ORDER BY ?column

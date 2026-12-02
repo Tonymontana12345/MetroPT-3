@@ -1,0 +1,13 @@
+name: metropt-demo
+services:
+  graphdb:
+    image: ontotext/graphdb:10.8.11
+    ports:
+      - "127.0.0.1:7200:7200"
+    environment:
+      GDB_JAVA_OPTS: "-Xms256m -Xmx1g"
+    volumes:
+      - graphdb-data:/opt/graphdb/home
+
+volumes:
+  graphdb-data:

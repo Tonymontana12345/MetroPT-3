@@ -1,0 +1,61 @@
+---
+title: MetroPT-3 소프트웨어 아키텍처
+---
+flowchart TB
+  subgraph replay["01 · 데이터 재생"]
+    direction LR
+    ui["대시보드 재생 요청<br/>HTML · JavaScript"] --> replayAPI["HTTP API와 재생 스레드<br/>replay_server.py"]
+    csv["MetroPT-3 CSV<br/>시간순 센서 관측"] --> replayWorker["재생 데이터 적재<br/>시연 시각에 맞춰 한 행씩"]
+    replayAPI --> replayWorker
+    replayWorker --> raw[("SQLite · 원본 관측<br/>센서값과 시연 시각")]
+  end
+  subgraph inspect["02 · 수동 점검과 시연 시각 기준 30분 자동 점검"]
+    direction LR
+    trigger["점검 요청<br/>수동 또는 예약"] --> worker["점검 스레드<br/>inspection.py<br/>기준 시각 고정 · 이어서 처리"]
+    worker --> score["관측별 점수 계산<br/>inspection_scoring.py<br/>4개 센서 × 연속 60개"]
+    model["저장된 3층 CNN<br/>cnn_model.py<br/>특징 추출 · 원점수"] --> score
+    score --> rules["COMP 보정과 단계 판정<br/>score_rules.py"]
+    rules --> readings[("SQLite · 점수와 진도<br/>database.py")]
+  end
+  raw --> worker
+  subgraph close["03 · 모델 점검이 끝난 뒤 순차 저장"]
+    direction LR
+    finish["점검 마감<br/>database.finish_inspection"] --> events["이벤트 생성·재사용<br/>inspection_events.py<br/>종류와 시작 시각으로 ID 유지"]
+    events --> snapshots[("SQLite · 점검별 이벤트<br/>확인 종료 시각 · 누적 지속 초<br/>점검 시각 · 규칙 버전")]
+    snapshots --> period["구간 집계와 판정 저장<br/>inspection_intervals.py<br/>database.save_period_result"]
+  end
+  readings --> finish
+  subgraph report["04 · 완료된 점검의 보고서 조회"]
+    direction LR
+    selection["보고서 시각 선택<br/>대시보드"] --> reportAPI["보고서 API<br/>/api/inspection-report"]
+    reportAPI --> evidence["저장된 점수·이벤트 조회<br/>database.py · inspection_intervals.py<br/>inspection_evidence.py"]
+    evidence --> view["MetroPt3 보고서<br/>점수 추이 · 구간 판정<br/>이벤트별 지속시간"]
+  end
+  period --> evidence
+  snapshots --> evidence
+  subgraph drill["05 · 선택한 이벤트의 네 센서 조사"]
+    direction LR
+    eventUI["보고서 구간 선택<br/>점검 시각 + event_id"] --> sensorAPI["센서 근거 API<br/>/api/event-sensors<br/>event_sensors.py"]
+    tool["LangGraph 조회 도구<br/>report_tools.py<br/>get_sensor_evidence"] --> sensorAPI
+    sensorAPI --> comparison["실측값과 정상 범위 비교<br/>sensor_reference.py<br/>4월 1~10일 · 밸브 상태별"]
+    comparison --> result["센서별 근거<br/>화면에는 그래프와 이탈량<br/>도구에는 구조화된 결과"]
+  end
+  view --> eventUI
+  raw --> sensorAPI
+  snapshots --> sensorAPI
+  graphdb[("GraphDB · 설비와 센서<br/>센서 이름 · 단위 · 열 매핑")] --> sensorAPI
+  csv --> comparison
+  subgraph next["06 · 남은 개발과 별도 연구"]
+    direction LR
+    chat["보고서 질문 입력창<br/>HTML · JavaScript"] -.-> agent["로컬 LLM과 LangGraph 연결<br/>질문에 맞는 도구 선택"]
+    agent -.-> draft["근거를 인용한 소견·답변<br/>Python으로 수치·시각·ID 대조"]
+    cases["과거 유사 사례 조회"]
+    errors["센서별 복원오차"]
+    forecast["미래 경보 시점 예측<br/>별도 모델과 리드타임 검증"]
+  end
+  agent -.-> tool
+  agent -.-> cases
+  classDef done fill:#eaf6ef,stroke:#39835c,color:#173c2c
+  classDef planned fill:#fff4e5,stroke:#a9651c,color:#603809,stroke-dasharray:5 3
+  class ui,replayAPI,csv,replayWorker,raw,trigger,worker,score,model,rules,readings,finish,events,snapshots,period,selection,reportAPI,evidence,view,eventUI,tool,sensorAPI,comparison,result,graphdb,chat done
+  class agent,draft,cases,errors,forecast planned

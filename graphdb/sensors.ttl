@@ -1,0 +1,53 @@
+@prefix metro: <urn:metropt3:> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix dct: <http://purl.org/dc/terms/> .
+
+# 센서 의미와 단위의 출처. SQLite 테이블·열 이름은 시연 프로젝트의 schema.sql을 따른다.
+metro:SensorCatalog dct:source <https://doi.org/10.24432/C5VW3R> ;
+    metro:sqliteTable "raw_sensor_data" ; metro:timeColumn "timestamp" .
+metro:hasChannel rdfs:label "해당 설비를 조사할 때 보는 관측 채널"@ko .
+
+metro:APU rdfs:label "공기생산장치"@ko ;
+    metro:hasChannel metro:MPG, metro:LPS, metro:Caudal_impulses .
+metro:Compressor rdfs:label "압축기"@ko ;
+    metro:hasChannel metro:TP2, metro:Oil_temperature, metro:Oil_level .
+metro:Motor rdfs:label "모터"@ko ; metro:hasChannel metro:Motor_current .
+metro:PneumaticPanel rdfs:label "공압 패널"@ko ; metro:hasChannel metro:TP3 .
+metro:SeparatorFilter rdfs:label "사이클론 분리 필터"@ko ; metro:hasChannel metro:H1 .
+metro:DryingTowers rdfs:label "공기 건조탑"@ko ;
+    metro:hasChannel metro:DV_pressure, metro:Towers, metro:Pressure_switch .
+metro:Reservoir rdfs:label "공기 저장조"@ko ; metro:hasChannel metro:Reservoirs .
+metro:IntakeValve rdfs:label "압축기 흡입 밸브"@ko ; metro:hasChannel metro:COMP .
+metro:OutletValve rdfs:label "압축기 출구 밸브"@ko ; metro:hasChannel metro:DV_eletric .
+
+metro:TP2 a metro:AnalogChannel ; rdfs:label "압축기 압력"@ko ;
+    metro:unit "bar" ; metro:sqliteColumn "TP2" .
+metro:TP3 a metro:AnalogChannel ; rdfs:label "공압 패널 압력"@ko ;
+    metro:unit "bar" ; metro:sqliteColumn "TP3" .
+metro:H1 a metro:AnalogChannel ; rdfs:label "사이클론 분리 필터 배출 시 압력 강하"@ko ;
+    metro:unit "bar" ; metro:sqliteColumn "H1" .
+metro:DV_pressure a metro:AnalogChannel ; rdfs:label "건조탑 공기 배출 시 압력 강하"@ko ;
+    metro:unit "bar" ; metro:sqliteColumn "DV_pressure" .
+metro:Reservoirs a metro:AnalogChannel ; rdfs:label "저장조 하류 압력"@ko ;
+    metro:unit "bar" ; metro:sqliteColumn "Reservoirs" .
+metro:Oil_temperature a metro:AnalogChannel ; rdfs:label "압축기 오일 온도"@ko ;
+    metro:unit "°C" ; metro:sqliteColumn "Oil_temperature" .
+metro:Motor_current a metro:AnalogChannel ; rdfs:label "3상 모터 한 상의 전류"@ko ;
+    metro:unit "A" ; metro:sqliteColumn "Motor_current" .
+
+metro:COMP a metro:DigitalChannel ; rdfs:label "흡입 밸브 전기 신호"@ko ;
+    metro:sqliteColumn "COMP" .
+metro:DV_eletric a metro:DigitalChannel ; rdfs:label "압축기 출구 밸브 제어 신호"@ko ;
+    metro:sqliteColumn "DV_eletric" .
+metro:Towers a metro:DigitalChannel ; rdfs:label "건조탑 선택 신호"@ko ;
+    metro:sqliteColumn "Towers" .
+metro:MPG a metro:DigitalChannel ; rdfs:label "APU 저압 시 압축기 부하 운전 요청"@ko ;
+    metro:sqliteColumn "MPG" .
+metro:LPS a metro:DigitalChannel ; rdfs:label "압력 7 bar 미만 감지 신호"@ko ;
+    metro:sqliteColumn "LPS" .
+metro:Pressure_switch a metro:DigitalChannel ; rdfs:label "건조탑 배출 감지 신호"@ko ;
+    metro:sqliteColumn "Pressure_switch" .
+metro:Oil_level a metro:DigitalChannel ; rdfs:label "압축기 오일 저수위 신호"@ko ;
+    metro:sqliteColumn "Oil_level" .
+metro:Caudal_impulses a metro:DigitalChannel ; rdfs:label "APU에서 저장조로 공급한 공기량의 펄스 신호"@ko ;
+    metro:sqliteColumn "Caudal_impulses" .

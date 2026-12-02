@@ -1,0 +1,13 @@
+/.env
+/.env.tmp-*
+/env/.env
+/env/.env.tmp-*
+/data/*.csv
+/db_table/*.sqlite3
+/db_table/*.sqlite3-*
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.venv/
+.DS_Store
+.Rhistory

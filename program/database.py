@@ -8,10 +8,11 @@ import sqlite3
 from pathlib import Path
 from typing import Dict, Iterable, List, Sequence, Tuple
 
-from inspection_evidence import report_evidence
-from inspection_events import event_snapshots, store_inspection_events
+import report_queries
+from report_queries import inspection_period_start, snapshot_reading
+from inspection_events import store_inspection_events
 from inspection_intervals import interval_history
-from score_rules import COMP_BONUS, WATCH_THRESHOLD, public_rules
+from score_rules import COMP_BONUS, LEGACY_RULE_VERSION, RULE_VERSIONS, public_rules
 
 from config import (
     DATA_FILE,
@@ -192,12 +193,14 @@ def prepare_database(history_rows: Sequence[Tuple[object, ...]], *, reset: bool 
             if latest and not connection.execute(
                 "SELECT 1 FROM inspection_period_results WHERE as_of=?", (latest[0],)
             ).fetchone():
-                save_period_result(connection, latest[0])
+                legacy = report_queries.report_period(connection, latest[0])
+                connection.execute("INSERT INTO inspection_period_results(as_of, period_level) VALUES (?,?)",
+                                   (latest[0], legacy["period_level"]))
             missing = connection.execute("""SELECT s.as_of FROM inspection_snapshots s
                        LEFT JOIN inspection_event_batches b ON b.as_of=s.as_of
                        WHERE s.completed=1 AND b.as_of IS NULL ORDER BY s.as_of""").fetchall()
             for (target,) in missing:
-                store_inspection_events(connection, target, inspection_period_start(connection, target))
+                store_inspection_events(connection, target, inspection_period_start(connection, target), LEGACY_RULE_VERSION)
             return
         connection.executemany(INSERT_SQL, history_rows)
         connection.execute(
@@ -389,46 +392,11 @@ def get_model_card() -> Dict[str, object]:
         return result
 
 
-def snapshot_reading(db, target):
-    row = db.execute("""
-        SELECT r.* FROM inspection_snapshots s JOIN inspection_readings r
-        ON r.timestamp=s.reading_time WHERE s.as_of=? AND s.completed=1
-    """, (target,)).fetchone()
-    if row is None:
-        return None
-    result = dict(row)
-    score = row["adjusted"]
-    seconds = None if score is None else 0
-    if score is not None and score >= WATCH_THRESHOLD:
-        # A gap restarts the CNN window with a null score. Include the whole
-        # current run, even when it starts before the report period.
-        start = db.execute("""
-            SELECT MIN(timestamp) FROM inspection_readings
-            WHERE timestamp <= ? AND timestamp > COALESCE((
-                SELECT timestamp FROM inspection_readings WHERE timestamp <= ?
-                AND (adjusted IS NULL OR adjusted < ?) ORDER BY timestamp DESC LIMIT 1
-            ), '')
-        """, (row["timestamp"], row["timestamp"], WATCH_THRESHOLD)).fetchone()[0]
-        seconds = int((datetime.fromisoformat(row["timestamp"]) - datetime.fromisoformat(start)).total_seconds())
-    result["watch_seconds"] = seconds
-    return result
-
-
-def inspection_period_start(db, target):
-    return db.execute("""
-        SELECT COALESCE(
-            (SELECT period_start FROM scheduled_inspections WHERE as_of=?),
-            (SELECT MAX(as_of) FROM inspection_snapshots WHERE completed=1 AND as_of<?),
-            (SELECT replay_start FROM simulation_state WHERE replay_start<=?),
-            (SELECT MIN(timestamp) FROM inspection_readings WHERE timestamp<=?), ?)
-    """, (target,) * 5).fetchone()[0]
-
-
 def save_period_result(db, target, start=None):
     if start is None:
         start = inspection_period_start(db, target)
     level = interval_history(db, start, target, include_series=False)["period_level"]
-    db.execute("INSERT OR REPLACE INTO inspection_period_results(as_of, period_level) VALUES (?,?)",
+    db.execute("INSERT OR IGNORE INTO inspection_period_results(as_of, period_level) VALUES (?,?)",
                (target, level))
 
 
@@ -451,6 +419,13 @@ def finish_inspection(db, target):
     save_period_result(db, target, start)
 
 
+def recover_inspection_schedule():
+    with connect() as db:
+        db.execute("""UPDATE inspection_checkpoint SET phase='error', error='점검이 중단됐습니다. 점검을 다시 눌러 주세요.'
+                      WHERE phase IN ('scanning', 'importing')""")
+        return inspection_schedule(db)["enabled"]
+
+
 def inspection_status(connection):
     checkpoint = connection.execute("""
         SELECT c.phase, c.cursor, c.processed, c.error, s.as_of, p.period_level
@@ -464,30 +439,24 @@ def inspection_status(connection):
         return {"phase": "idle"}
     result = dict(checkpoint)
     if result["phase"] == "complete":
-        result["period_start"] = inspection_period_start(connection, result["as_of"])
-        latest = snapshot_reading(connection, result["as_of"])
+        period = report_queries.report_period(connection, result["as_of"])
+        result.update(period)
+        latest = snapshot_reading(connection, result["as_of"], RULE_VERSIONS[period["rule_version"]])
         if latest:
             result.update(latest)
     return result
 
 
+def compare_previous_report(as_of):
+    with connect() as db:
+        return report_queries.compare_previous_report(db, as_of)
+
+
 def get_inspection_report(as_of=None):
     with connect() as db:
-        db.execute("BEGIN")
-        available = [row[0] for row in db.execute(
-            "SELECT as_of FROM inspection_snapshots WHERE completed=1 ORDER BY as_of DESC")]
-        if not available:
-            return {"times": [], "series": [], "result": None, "evidence": [], "event_snapshots": []}
-        target = as_of or available[0]
-        if target not in available:
-            raise KeyError(target)
-        result = snapshot_reading(db, target)
-        start = inspection_period_start(db, target)
-        history = interval_history(db, start, target)
-        latest = db.execute("""
-            SELECT * FROM raw_sensor_data WHERE timestamp<=? ORDER BY timestamp DESC LIMIT 1
-        """, (target,)).fetchone()
-        return {"as_of": target, "times": available, "result": result, "period_start": start, "rules": public_rules(),
-                "latest": dict(latest) if latest else None, **history,
-                "event_snapshots": event_snapshots(db, target),
-                "evidence": report_evidence(db, start, result["timestamp"] if result else None)}
+        return report_queries.get_inspection_report(db, as_of)
+
+
+def report_scope_exists(as_of, event_id):
+    with connect() as db:
+        return report_queries.report_scope_exists(db, as_of, event_id)

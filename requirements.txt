@@ -6,3 +6,4 @@ scikit-learn>=1.6,<2
 threadpoolctl>=3,<4
 langchain-core>=1.2,<2
 langgraph>=1.1,<2
+mcp>=2.2,<3

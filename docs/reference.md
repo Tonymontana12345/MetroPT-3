@@ -1,6 +1,6 @@
 # MetroPT-3 개발자 레퍼런스
 
-[전체 아키텍처와 실행 방법](../README.md#architecture) · [개발 일지](../개발일지.md) · [점검 함수 21개와 SQL 28곳](inspection-internals.md)
+[전체 아키텍처와 실행 방법](../README.md#architecture) · [점검 함수 21개와 SQL 28곳](inspection-internals.md)
 
 | 확인하고 싶은 질문 | 기능 |
 |---|---|
@@ -115,6 +115,19 @@ print(MetroPTScorer().score(window))
 
 ## 6. HTTP API와 LangGraph 도구
 
+### 기능을 바꿀 때 열 파일
+
+| 변경 목적 | 수정 위치 | 입력 → 수행 결과 |
+|---|---|---|
+| 화면용 HTTP 경로 추가 | [api_routes.py](../program/api_routes.py)의 `ROUTES` | 메서드·경로 → 호출 함수, JSON 본문 여부, 로컬 접근 여부, 성공 상태 코드 |
+| 질문 유형 추가 | [report_questions.py](../program/report_questions.py)의 `QUESTIONS` | 질문 설명 → 조회 도구, 이벤트 선택 여부, 근거 요약 함수, 답변 작성 방식 |
+| 조회·계산 결과를 LangGraph와 MCP 도구로 공개 | [report_tools.py](../program/report_tools.py)의 `@report_tool` | 점검 시각·선택 구간 → 공용 Python 함수 호출. 등록한 함수의 이름·인자·설명으로 LangGraph와 MCP 양쪽에 도구를 등록한다. |
+| 보고서 SQL 변경 | [report_queries.py](../program/report_queries.py) | 같은 SQLite 읽기 트랜잭션에서 판정, 구간별 관측, 직전 점검과의 차이 조회 |
+| 센서 비교 계산 변경 | [sensor_reference.py](../program/sensor_reference.py) | 관측과 기준 표본 → 센서 이탈 통계와 오일 온도 연속 초과시간 |
+| 점검 규칙 개정 | [score_rules.py](../program/score_rules.py) | 새 버전을 등록하고 활성 버전을 지정한다. 완료 보고서는 배치에 저장된 규칙 버전과 구간 판정을 읽는다. 초기 버전 보고서에서 판정 기록이 빠진 경우에는 당시 규칙으로 복원한다. |
+
+예를 들어 현재 센서 조회로 답할 수 있는 질문을 더할 때는 `QUESTIONS`에 기존 도구와 필요한 요약 함수를 연결한다. 분류 프롬프트, 이벤트 선택 안내, 답변의 출처는 등록 정보에서 결정된다. 질문 입력 검증은 `report_chat.py`, 실행 순서는 `report_graph.py`, 제공자별 인증과 호출은 `report_llm.py`가 담당한다.
+
 로컬 서버 주소는 `http://127.0.0.1:8000`이다. 아래 경로는 JSON을 반환한다. 점검 접수는 HTTP 202, 나머지 정상 응답은 200이다. [HTTP 처리 코드](../program/replay_server.py) · [공개 설정값과 저장 조건](../program/llm_settings.py)
 
 | 메서드와 경로 | 호출 시점과 입력 | 응답 또는 변경 |
@@ -129,9 +142,17 @@ print(MetroPTScorer().score(window))
 | `POST /api/analysis/schedule/start` | 30분 자동 점검 켜기 | `enabled`, 다음 시연 예약 시각 `next_due` |
 | `POST /api/analysis/schedule/stop` | 예약 끄기 | `enabled=false`, `next_due=null` |
 | `GET /api/inspection-report` | 선택 입력 `as_of`. 생략하면 최근 완료 점검 | 시각 목록, 점수 추이, 구간 판정, 이벤트와 진입 근거. 완료 점검이 하나도 없으면 빈 보고서, 완료 이력이 있으나 지정한 시각을 찾지 못하면 404 |
+| `GET /api/report-comparison` | 필수 입력 `as_of`. 직전 완료 점검은 서버에서 선택 | 두 점검의 구간 판정, 현재 보고서에 포함된 구간 중 이전 점검 후 새로 시작한 횟수와 시각, 공통 이벤트 ID별 누적 지속 초와 차이. 첫 보고서이면 `previous=null`. |
 | `GET /api/event-sensors` | 필수 입력 `as_of`, `event_id` | 점검 당시 센서 근거. 성공·실패 조건은 아래 예시 참고 |
+| `POST /api/report-chat` | JSON에 `question`(1~2000자), 완료 보고서 `as_of`, 선택한 점수 구간의 `event_id`(생략 또는 null 가능) | 질문·시각·구간, `provider`, `model`, `answer`, 근거 종류 `source`, 처리 상태 `status`를 반환한다. 상태는 `answered`, `needs_event`, `unsupported` 중 하나다. 입력·설정 오류는 400, 없는 보고서·구간은 404, JSON 외 형식은 415, 모델·도구 호출 실패는 502다. |
 | `GET /api/llm-settings` | 로컬 설정 창 열기 | `provider`, `model`, 키가 설정된 제공자 목록 `configured` |
 | `POST /api/llm-settings` | JSON에 `provider`, `model`, `api_key`. 기존 키가 있으면 키 생략 가능 | 프로젝트의 `env/.env`에 저장하고 공개 설정값 반환. 로컬 접근 제한은 403, 잘못된 요청은 400, JSON 외 형식은 415 |
+
+**보고서 질문 처리.** 화면에서 선택한 점검 시각과 구간을 질문 전송 시에 고정한다. 서버는 SQLite에서 완료된 점검과 구간 소속을 확인하고, 설정창에 저장한 모델로 질문 유형을 분류한다. LangGraph가 해당 시각의 판정, 직전 완료 점검과의 차이 또는 구간의 센서 근거를 조회한다. 센서 이탈 목록은 그래프와 동일한 센서별 집계에서 Python이 작성한다. 상한 초과·하한 미달 횟수, 최대 이탈량, 비교 가능한 관측 수를 센서별로 표시한다. 나머지 질문은 선택한 모델이 근거 요약을 받아 답한다. 센서 질문에 구간이 없으면 화면에서 선택을 요청한다. 각 질문은 독립적으로 처리하고 질문 이력은 열린 페이지의 보고서별 메모리에 둔다. [질문 처리](../program/report_chat.py) · [LangGraph 흐름](../program/report_graph.py) · [제공자 호출](../program/report_llm.py)
+
+```json
+{"question": "이번 점검 결과가 뭐야?", "as_of": "2020-05-30 09:20:00", "event_id": null}
+```
 
 **센서 근거 조회 예시.** 서버와 GraphDB가 실행 중이고 [두 예시 보고서](#events)가 저장된 상태에서 호출한다. 앞의 보고서에서 응답의 `confirmed_until`은 `2020-05-30 09:19:53`, `readings`는 3행이다. 응답에는 `channels`와 `reference`도 들어간다.
 
@@ -143,16 +164,36 @@ curl --get 'http://127.0.0.1:8000/api/event-sensors' \
 
 입력이 빠지면 **400**, 선택한 완료 점검에서 해당 점수 이벤트를 찾지 못하면 **404**, GraphDB 센서 정보를 가져오지 못하면 **503**이다. 4월 기준 자료를 읽지 못한 경우에는 센서 API가 실측값과 함께 `reference.message`를 반환할 수 있다.
 
-**같은 조회를 LangGraph에서 호출하기.** `program` 폴더를 기준으로 아래 도구가 같은 HTTP API를 호출한다. 반환값은 센서 응답 딕셔너리다. HTTP 또는 연결 오류는 `ToolException`으로 전달한다. [도구와 ToolNode](../program/report_tools.py)
+**같은 조회를 LangGraph에서 호출하기.** `program` 폴더를 기준으로 아래 도구는 대시보드 API가 사용하는 Python 조회 함수를 직접 호출한다. 센서 조회는 로컬 GraphDB와 SQLite를 사용한다. 없는 보고서·구간 또는 센서 카탈로그 조회 실패는 `ToolException`으로 전달한다. [도구와 ToolNode](../program/report_tools.py)
 
 ```python
-from report_tools import get_sensor_evidence
+from report_tools import get_report_verdict, get_sensor_evidence
 
+verdict = get_report_verdict.invoke({"as_of": "2020-05-30 09:20:00"})
+print(verdict["period_level"], verdict["above_80_count"], verdict["evidence"])
 evidence = get_sensor_evidence.invoke({
     "as_of": "2020-05-30 09:20:00",
     "event_id": "EV-SCORE-20200530T091933",
 })
-print(evidence["confirmed_until"], len(evidence["readings"]))
+oil = evidence["reference"]["summary"]["Oil_temperature"]
+spans = evidence["reference"]["oil_above_runs"]
+print(oil["compared"], oil["max_above"], spans["count"], spans["longest_observed_seconds"])
 ```
 
-보고서 질문 입력창, LLM 설정 저장, 센서 근거 조회 도구는 구현돼 있다. 질문을 받은 로컬 LLM의 도구 선택과 답변 생성, 인용 수치 검증, 과거 유사 사례 검색, 센서별 복원오차, 미래 경보 시점 예측은 후속 개발·연구 항목이다.
+판정 조회는 완료된 보고서 시각만 받는다. 구간 전체는 `period_level`, 마지막 관측은 `last_observation`, 80점 이상 구간은 `above_80_runs`에 있다. 주의·경보 진입 사유는 `evidence`의 점수 지속 근거(`score`)와 COMP 여부(`comp_check`)에서 읽는다. 점수 준비 중에는 판정이 비어 있을 수 있다. 판정·비교·센서 도구를 등록한 LangGraph 노드는 `report_tools_node`다.
+
+### 로컬 MCP 서버에서 도구 사용하기
+
+MCP 클라이언트에서 표준 입출력(stdio) 서버를 추가한다. 실행 명령은 프로젝트 의존성을 설치한 Python 실행 파일의 절대 경로, 첫 인자는 `program/report_mcp.py`의 절대 경로다. 예를 들어 이 Mac의 Python 경로는 `/opt/anaconda3/bin/python`이다. 클라이언트가 프로세스를 시작하므로 별도 포트 설정은 필요 없다. 먼저 대시보드에서 점검을 완료하여 SQLite 보고서를 준비한다. 센서 조회에는 4월 기준 CSV와 로컬 GraphDB가 필요하다.
+
+| MCP 도구 이름 | 필수 인자 | 반환하는 결과 |
+|---|---|---|
+| `get_report_verdict` | `as_of` | 해당 보고서 구간 판정과 점수·진입 근거 |
+| `get_report_comparison` | `as_of` | 직전 완료 점검과의 판정·구간 횟수·누적 지속시간 차이 |
+| `get_sensor_evidence` | `as_of`, `event_id` | 해당 보고서에서 확인한 센서값, 범위 이탈 집계와 오일 상한 초과 구간 |
+
+예를 들어 MCP의 `tools/call`에 `{"name":"get_report_comparison","arguments":{"as_of":"2020-05-30 09:50:00"}}`을 전달한다. 서버는 `REPORT_TOOLS`에서 읽은 도구를 `tools/list`로 제공한다. 따라서 계산식을 수정하면 대시보드·채팅·MCP가 같은 결과를 사용한다. 단독 Python 계산 함수는 직접 등록할 필요가 없다. [MCP 진입점](../program/report_mcp.py) · [등록 도구](../program/report_tools.py)
+
+**오일 온도 초과시간.** 선택한 이벤트에서 밸브 상태별 상한을 엄격히 초과한 관측만 센다. `runs`의 각 항목에는 처음과 마지막 초과 시각, 관측 수, 그 사이의 초(`observed_seconds`), 최대 초과 온도(°C), 종료 사유가 있다. 단일 관측의 시간은 `null`이다. 상한 이하, 기준 누락, 15초 초과 공백은 구간을 끊는다. 끝까지 초과한 경우 `last_observation`으로 표시하고 마지막 관측까지만 센다. `compared=0`이면 비교 자료 부족, `compared>0`이고 초과 구간이 0개면 비교 가능한 관측에서 초과가 없었다는 뜻이다.
+
+생성된 답변의 인용 수치 자동 검증, 과거 유사 사례 검색, 센서별 복원오차, 미래 경보 시점 예측은 후속 개발·연구 항목이다.

@@ -84,13 +84,18 @@ function replayPercent(state) {
 
 let scoreRules = {};
 
-function applyScoreRules(rules) {
-  if (!rules || Object.entries(rules).every(([key, value]) => scoreRules[key] === value)) return;
-  scoreRules = {...rules, watch_minutes: rules.watch_seconds / 60, alarm_minutes: rules.alarm_seconds / 60};
-  for (const node of document.querySelectorAll('[data-rule]')) {
-    const text = String(scoreRules[node.dataset.rule]);
+function renderRuleLabels(rules, selector) {
+  const labels = {...rules, watch_minutes: rules.watch_seconds / 60, alarm_minutes: rules.alarm_seconds / 60};
+  for (const node of document.querySelectorAll(selector)) {
+    const text = String(labels[node.dataset.rule]);
     if (node.textContent !== text) node.textContent = text;
   }
+}
+
+function applyScoreRules(rules) {
+  if (!rules || Object.entries(rules).every(([key, value]) => scoreRules[key] === value)) return;
+  scoreRules = rules;
+  renderRuleLabels(rules, '.modal [data-rule]');
 }
 
 function renderDashboard(payload, requestVersion) {
@@ -448,12 +453,19 @@ const sendReportQuestion = document.querySelector('#sendReportQuestion');
 const reportsByTime = new Map();
 const filePreview = location.protocol === 'file:';
 let reportDashboard = null;
+let activeReport = null;
 
-function appendReportQuestion(question) {
+function appendReportQuestion(entry) {
   const message = document.createElement('p');
   message.className = 'report-message';
-  message.textContent = question;
-  reportMessages.append(message);
+  message.textContent = `${entry.scope} · ${entry.question}`;
+  const reply = document.createElement('p');
+  reply.className = 'report-reply';
+  reply.textContent = entry.answer;
+  const source = document.createElement('small');
+  source.textContent = [entry.provider, entry.model, entry.as_of, entry.source, entry.source_event_id].filter(Boolean).join(' · ');
+  reply.append(source);
+  reportMessages.append(message, reply);
   reportMessages.scrollTop = reportMessages.scrollHeight;
 }
 
@@ -481,20 +493,20 @@ function reportScoreRuns(snapshot) {
   });
 }
 
-function runOutcome(run) {
+function runOutcome(run, rules) {
   const issued = ['주의', '경보'].includes(run.peak_level);
   let outcome;
   if (issued) outcome = `구간 중 ${run.peak_level} 판정`;
   else if (run.continued) outcome = '이전부터 지속 · 표시 구간 내 주의 없음';
-  else if (run.seconds < scoreRules.watch_seconds) outcome = `주의 기준 ${scoreRules.watch_minutes}분 미만`;
+  else if (run.seconds < rules.watch_seconds) outcome = `주의 기준 ${rules.watch_seconds / 60}분 미만`;
   else outcome = '지속시간 충족 후 새 CNN 점수로 주의가 확인되기 전';
   return outcome;
 }
 
-function scoreRunText(run) {
-  const ending = {ended: `${scoreRules.watch_threshold}점 미만으로 내려감`, last_observation: '마지막 관측까지 지속', gap: '관측 중단'};
+function scoreRunText(run, rules) {
+  const ending = {ended: `${rules.watch_threshold}점 미만으로 내려감`, last_observation: '마지막 관측까지 지속', gap: '관측 중단'};
   const end = run.start.slice(0, 10) === run.end.slice(0, 10) ? run.end.slice(11) : run.end;
-  return `${run.start} ~ ${end} · 점검 구간 내 ${exactDuration(run.seconds)} · ${ending[run.end_reason]} · ${runOutcome(run)}`;
+  return `${run.start} ~ ${end} · 점검 구간 내 ${exactDuration(run.seconds)} · ${ending[run.end_reason]} · ${runOutcome(run, rules)}`;
 }
 
 const runOrdinals = ['첫', '두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉', '열'];
@@ -551,7 +563,7 @@ function renderRunTimeline(report, hasScores) {
     band.dataset.end = run.end_reason;
     band.style.left = left + '%';
     band.style.width = (right - left) + '%';
-    band.title = scoreRunText(run);
+    band.title = scoreRunText(run, report.rules);
     const identity = document.createElement(run.event ? 'button' : 'div');
     identity.className = 'score-event';
     identity.dataset.runIndex = index;
@@ -564,10 +576,10 @@ function renderRunTimeline(report, hasScores) {
     times.textContent = `${time(run.start)} – ${time(run.end)}`;
     const state = document.createElement('span');
     state.className = 'run-status';
-    state.textContent = {ended: `${scoreRules.watch_threshold}점 미만으로 종료`, gap: '관측 중단',
+    state.textContent = {ended: `${report.rules.watch_threshold}점 미만으로 종료`, gap: '관측 중단',
       last_observation: '마지막 관측까지 지속'}[run.end_reason];
     const rule = document.createElement('small');
-    rule.textContent = runOutcome(run);
+    rule.textContent = runOutcome(run, report.rules);
     identity.append(title, times, state, rule);
     if (run.event && run.event.duration_seconds !== run.seconds) {
       const total = document.createElement('small');
@@ -579,7 +591,18 @@ function renderRunTimeline(report, hasScores) {
       identity.title = `센서 실측값 보기 · ${run.event.event_id}`;
       identity.setAttribute('aria-controls', 'eventSensors');
       identity.setAttribute('aria-pressed', 'false');
-      identity.addEventListener('click', () => showEventSensors(report, index, identity));
+      identity.addEventListener('click', () => {
+        if (report.selectedRun === index) {
+          report.selectedRun = null;
+          identity.setAttribute('aria-pressed', 'false');
+          clearEventSensors();
+          updateChatControls(report);
+          return;
+        }
+        report.selectedRun = index;
+        updateChatControls(report);
+        showEventSensors(report, index, identity);
+      });
       band.addEventListener('click', () => identity.click());
     }
     lane.element.append(band, identity);
@@ -614,7 +637,7 @@ function renderScoreChart(report) {
   setLevelBadge(periodBadge, report.period_level, report.inspected ? '데이터 대기' : '점검 전');
   const fmt = v => v == null ? '—' : v.toFixed(2);
   document.querySelector('#reportScores').textContent = report.inspected
-    ? `CNN 원점수 ${fmt(result?.cnn)} · 보정점수 ${fmt(result?.adjusted)} · 보정점수 ${scoreRules.watch_threshold}점 이상 지속시간 ${formatWatchMinutes(result?.watch_seconds)}` : '';
+    ? `CNN 원점수 ${fmt(result?.cnn)} · 보정점수 ${fmt(result?.adjusted)} · 보정점수 ${report.rules.watch_threshold}점 이상 지속시간 ${formatWatchMinutes(result?.watch_seconds)}` : '';
   chart.replaceChildren();
   const end = report.inspected ? dateValue(report.asOf).getTime() : null;
   const start = report.inspected ? dateValue(report.period_start).getTime() : null;
@@ -631,7 +654,7 @@ function renderScoreChart(report) {
     return;
   }
 
-  const svg = svgElement('svg', {viewBox: '0 0 540 188', role: 'img', 'aria-label': `점검 구간 점수 추이. 파란 막대는 ${scoreRules.watch_threshold}점 이상, 주황은 주의, 빨강은 경보 구간`});
+  const svg = svgElement('svg', {viewBox: '0 0 540 188', role: 'img', 'aria-label': `점검 구간 점수 추이. 파란 막대는 ${report.rules.watch_threshold}점 이상, 주황은 주의, 빨강은 경보 구간`});
   const x = t => span ? 32 + 488 * (t - start) / span : 276;
   const y = v => 140 - 1.27 * v;
   const label = (px, py, value, anchor) => {
@@ -648,7 +671,7 @@ function renderScoreChart(report) {
     band.append(title);
     svg.append(band);
   }
-  for (const v of [0, 50, scoreRules.watch_threshold, scoreRules.alarm_threshold]) {
+  for (const v of [0, 50, report.rules.watch_threshold, report.rules.alarm_threshold]) {
     svg.append(svgElement('line', {x1:32, x2:520, y1:y(v), y2:y(v), class:'grid-line'}));
     label(27, y(v)+3, v, 'end');
   }
@@ -665,7 +688,7 @@ function renderScoreChart(report) {
       group.addEventListener('click', () => document.querySelector(`#reportRunRows button[data-run-index="${index}"]`).click());
     }
     const title = svgElement('title');
-    title.textContent = `${scoreRunHeading(index, run.event)} · ${scoreRunText(run)}`;
+    title.textContent = `${scoreRunHeading(index, run.event)} · ${scoreRunText(run, report.rules)}`;
     group.append(title, svgElement('line', {x1:left, x2:Math.max(right,left+1), y1:150, y2:150,
       stroke:'#2866a2', 'stroke-width':5, 'stroke-linecap':'round'}));
     if (middle - lastNumberX >= 16) {
@@ -703,6 +726,7 @@ function renderScoreChart(report) {
 
 function renderReport() {
   const report = reportsByTime.get(reportTime.value);
+  activeReport = report;
   renderScoreChart(report);
   const latest = report.latest;
   const readings = document.querySelector('#reportReadings');
@@ -734,7 +758,16 @@ function renderReport() {
   reportMessages.replaceChildren();
   report.questions.forEach(appendReportQuestion);
   reportQuestion.value = report.draft;
-  sendReportQuestion.disabled = !report.draft.trim();
+  updateChatControls(report);
+}
+
+function updateChatControls(report) {
+  const scope = report.selectedRun == null ? '보고서 전체' : scoreRunHeading(report.selectedRun);
+  document.querySelector('#chatAvailability').textContent = !report.inspected
+    ? '점검이 완료된 보고서에서 질문을 보낼 수 있습니다.'
+    : `${scope} · ${report.chatError || (report.sending ? '점검 근거를 확인하는 중…' : '판정 이유나 센서 변화를 질문하세요.')}`;
+  reportQuestion.disabled = !report.inspected || Boolean(report.sending);
+  sendReportQuestion.disabled = reportQuestion.disabled || !report.draft.trim();
 }
 
 function resetReportView() {
@@ -752,6 +785,7 @@ let lastCompletedReport = null;
 let followLatestReport = true;
 
 function clearReportContents() {
+  activeReport = null;
   clearEventSensors();
   renderScoreChart({inspected: false});
   document.querySelector('#reportReadings').replaceChildren();
@@ -760,6 +794,7 @@ function clearReportContents() {
   reportQuestion.value = '';
   reportQuestion.disabled = true;
   sendReportQuestion.disabled = true;
+  document.querySelector('#chatAvailability').textContent = '';
 }
 
 function syncOpenReport(inspection) {
@@ -789,7 +824,7 @@ async function showReport(selected) {
     const snapshot = !filePreview && await api('/api/inspection-report' +
       (selected ? '?as_of=' + encodeURIComponent(selected) : ''));
     if (request !== reportRequest || !reportDialog.open) return;
-    applyScoreRules(snapshot?.rules);
+    if (snapshot?.rules) renderRuleLabels(snapshot.rules, '#sensorReport [data-rule]');
     const inspected = Boolean(snapshot?.as_of);
     const asOf = inspected ? snapshot.as_of : reportDashboard?.asOf || 'preview';
     const latest = inspected ? snapshot.latest : reportDashboard?.latest;
@@ -798,9 +833,9 @@ async function showReport(selected) {
     reportTime.replaceChildren(...options.map(t => new Option(t === 'preview' ? '미리보기' : t, t)));
     reportTime.value = asOf;
     const saved = reportsByTime.get(asOf) || {questions: [], draft: ''};
-    reportsByTime.set(asOf, {...saved, ...snapshot, above_80_runs: reportScoreRuns(snapshot), asOf, latest, inspected});
+    Object.assign(saved, snapshot, {above_80_runs: reportScoreRuns(snapshot), asOf, latest, inspected, selectedRun: null});
+    reportsByTime.set(asOf, saved);
     renderReport();
-    reportQuestion.disabled = false;
   } catch (error) {
     if (request !== reportRequest || !reportDialog.open) return;
     reportDialog.close();
@@ -824,20 +859,39 @@ reportTime.addEventListener('change', () => {
   showReport(reportTime.value);
 });
 reportQuestion.addEventListener('input', () => {
-  reportsByTime.get(reportTime.value).draft = reportQuestion.value;
-  sendReportQuestion.disabled = !reportQuestion.value.trim();
+  if (!activeReport) return;
+  activeReport.draft = reportQuestion.value;
+  activeReport.chatError = '';
+  updateChatControls(activeReport);
 });
-document.querySelector('#reportQuestionForm').addEventListener('submit', event => {
+document.querySelector('#reportQuestionForm').addEventListener('submit', async event => {
   event.preventDefault();
+  const report = activeReport;
   const question = reportQuestion.value.trim();
-  if (!question) return;
-  const report = reportsByTime.get(reportTime.value);
-  report.questions.push(question);
-  appendReportQuestion(question);
-  report.draft = '';
-  reportQuestion.value = '';
-  sendReportQuestion.disabled = true;
-  reportQuestion.focus();
+  if (!report?.inspected || report.sending || !question) return;
+  const index = report.selectedRun;
+  const eventId = index == null ? null : report.above_80_runs[index].event.event_id;
+  const scope = index == null ? '보고서 전체' : scoreRunHeading(index);
+  report.sending = true;
+  report.chatError = '';
+  updateChatControls(report);
+  try {
+    const receipt = await api('/api/report-chat', {
+      method: 'POST', body: JSON.stringify({question, as_of: report.asOf, event_id: eventId})
+    });
+    const entry = {...receipt, scope};
+    report.questions.push(entry);
+    report.draft = receipt.status === 'needs_event' ? question : '';
+    if (activeReport === report) {
+      appendReportQuestion(entry);
+      reportQuestion.value = report.draft;
+    }
+  } catch (error) {
+    report.chatError = `전송 실패 · ${error.message}`;
+  } finally {
+    report.sending = false;
+    if (activeReport === report) updateChatControls(report);
+  }
 });
 
 if (filePreview) {

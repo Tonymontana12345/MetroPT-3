@@ -14,6 +14,34 @@ def row(time, comp, dv, value=1):
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_oil_exceedances_use_observed_spans_and_each_rows_limit(self):
+        groups = {state: {"samples": 120, "limits": {"Oil_temperature": [0, high]}}
+                  for state, high in [("1/0", 2), ("0/1", 4)]}
+        rows = [row("09:00:00", 1, 0, 7),  # before the event
+                row("09:00:10", 1, 0, 3), row("09:00:25", 0, 1, 6),
+                row("09:00:35", 0, 1, 4),  # equal, so ends the first run
+                row("09:00:45", 1, 0, 5), row("09:01:01", 1, 0, 5),
+                row("09:01:10", 0, 0, 5),  # missing state reference
+                row("09:01:20", 1, 0, 3), row("09:01:30", 1, 0, 4)]
+        with patch.object(ref, "reference_groups", return_value=(groups, {})), patch.object(ref, "DATA_FILE", Path(__file__)):
+            result = ref.compare_readings(rows, rows[1]["timestamp"])
+        spans = result["oil_above_runs"]
+        self.assertEqual(spans["count"], 4)
+        self.assertEqual(spans["longest_observed_seconds"], 15)
+        self.assertEqual([(r["samples"], r["observed_seconds"], r["max_above"], r["end_reason"])
+                          for r in spans["runs"]],
+                         [(2, 15, 2, "within_limit"), (1, None, 3, "gap"),
+                          (1, None, 3, "no_reference"), (2, 10, 2, "last_observation")])
+        self.assertEqual(spans["runs"][0]["start"], rows[1]["timestamp"])
+        self.assertEqual(spans["runs"][-1]["last_above"], rows[-1]["timestamp"])
+        self.assertEqual(result["summary"]["Oil_temperature"]["above"], 6)
+
+    def test_oil_single_exceedance_and_no_exceedance(self):
+        ts = "2020-05-30 09:00:00"
+        self.assertIsNone(ref.oil_above_runs([(ts, 1)])["longest_observed_seconds"])
+        self.assertEqual(ref.oil_above_runs([(ts, None), ("2020-05-30 09:00:10", 0)]),
+                         {"count": 0, "longest_observed_seconds": None, "runs": []})
+
     def test_transition_clock_and_gap(self):
         rows = [row("09:19:00", 0, 1), row("09:19:10", 1, 0), row("09:19:20", 1, 0),
                 row("09:20:00", 1, 0)]

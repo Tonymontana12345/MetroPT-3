@@ -11,3 +11,4 @@ __pycache__/
 .venv/
 .DS_Store
 .Rhistory
+/개발일지.md

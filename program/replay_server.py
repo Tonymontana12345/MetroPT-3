@@ -5,10 +5,10 @@ import threading
 from functools import partial
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from typing import Dict, Optional, Sequence, Tuple
 from urllib.parse import parse_qs, urlparse
-from llm_settings import read_settings, save_settings
+from api_routes import ROUTES
+from report_queries import ReportNotFound
 
 from config import (
     HTML_DIR,
@@ -17,16 +17,13 @@ from config import (
     SERVER_PORT,
 )
 from inspection import Inspection
-from event_sensors import CatalogUnavailable, get_event_sensors
+from report_llm import ModelError
+from langchain_core.tools import ToolException
+from event_sensors import CatalogUnavailable
 from database import (
-    get_dashboard,
-    get_inspection_report,
-    connect,
-    get_model_card,
+    recover_inspection_schedule,
     get_state,
     insert_replay_row,
-    set_inspection_schedule,
-    inspection_schedule,
     iter_replay_rows,
     read_demo_rows,
     prepare_database,
@@ -47,12 +44,7 @@ class ReplayController:
         prepare_database(self.history_rows)
         restore_replay_state()
         self.inspection = Inspection()
-        with connect() as db:
-            db.execute("""UPDATE inspection_checkpoint SET phase='error', error='점검이 중단됐습니다. 점검을 다시 눌러 주세요.'
-                       WHERE phase IN ('scanning', 'importing')""")
-
-            auto_enabled = inspection_schedule(db)["enabled"]
-        if auto_enabled:
+        if recover_inspection_schedule():
             self.inspection.start_pending()
 
     def start(self) -> Dict[str, object]:
@@ -125,52 +117,24 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         self._send_json({"error": str(error)}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
     def do_GET(self) -> None:
-        path = urlparse(self.path).path
-        try:
-            if path == "/api/llm-settings":
-                if self._allow_settings():
-                    self._send_json(read_settings())
-                return
-            if path == "/api/health":
-                self._send_json({"status": "ok"})
-                return
-            if path == "/api/dashboard":
-                self._send_json(get_dashboard())
-                return
-            if path == "/api/inspection-report":
-                target = parse_qs(urlparse(self.path).query).get("as_of", [None])[0]
-                try:
-                    self._send_json(get_inspection_report(target))
-                except KeyError:
-                    self._send_json({"error": "해당 시각의 완료된 점검이 없습니다."}, HTTPStatus.NOT_FOUND)
-                return
-            if path == "/api/event-sensors":
-                params = parse_qs(urlparse(self.path).query)
-                try:
-                    as_of, event_id = params["as_of"][0], params["event_id"][0]
-                except KeyError:
-                    self._send_json({"error": "점검 시각과 구간 ID가 필요합니다."}, HTTPStatus.BAD_REQUEST)
-                    return
-                try:
-                    self._send_json(get_event_sensors(as_of, event_id))
-                except KeyError:
-                    self._send_json({"error": "해당 점검에 저장된 구간이 없습니다."}, HTTPStatus.NOT_FOUND)
-                except CatalogUnavailable as error:
-                    self._send_json({"error": str(error)}, HTTPStatus.SERVICE_UNAVAILABLE)
-                return
-            if path == "/api/model":
-                self._send_json(get_model_card())
-                return
+        if urlparse(self.path).path.startswith("/api/"):
+            self._dispatch()
+        else:
             super().do_GET()
-        except Exception as error:
-            self._send_error_json(error)
 
     def do_POST(self) -> None:
-        path = urlparse(self.path).path
+        self._dispatch()
+
+    def _dispatch(self) -> None:
+        url = urlparse(self.path)
+        route = ROUTES.get((self.command, url.path))
+        if route is None:
+            self._send_json({"error": "지원하지 않는 API입니다."}, HTTPStatus.NOT_FOUND)
+            return
+        if route.local_only and not self._allow_local():
+            return
         try:
-            if path == "/api/llm-settings":
-                if not self._allow_settings():
-                    return
+            if route.json_body:
                 if self.headers.get_content_type() != "application/json":
                     self._send_json({"error": "JSON 요청이 필요합니다."}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
                     return
@@ -178,40 +142,29 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     size = int(self.headers.get("Content-Length", "0"))
                     if not 0 < size <= 16384:
                         raise ValueError
-                    payload = json.loads(self.rfile.read(size))
+                    arguments = json.loads(self.rfile.read(size))
                 except ValueError:
-                    self._send_json({"error": "요청 형식을 확인하세요."}, HTTPStatus.BAD_REQUEST)
-                    return
-                try:
-                    self._send_json(save_settings(payload))
-                except ValueError as error:
-                    self._send_json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
-                return
-            if path == "/api/replay/start":
-                self._send_json(self.controller.start())
-                return
-            if path == "/api/replay/pause":
-                self._send_json(self.controller.pause())
-                return
-            if path == "/api/replay/reset":
-                self._send_json(self.controller.reset())
-                return
-            if path in ("/api/analysis/schedule/start", "/api/analysis/schedule/stop"):
-                self._send_json(set_inspection_schedule(path.endswith("/start")))
-                return
-            if path == "/api/analysis":
-                self._send_json(self.controller.inspect(), HTTPStatus.ACCEPTED)
-                return
-            self._send_json({"error": "지원하지 않는 API입니다."}, HTTPStatus.NOT_FOUND)
+                    raise ValueError("요청 형식을 확인하세요.") from None
+            else:
+                arguments = {name: values[0] for name, values in parse_qs(url.query).items()}
+            self._send_json(route.handle(getattr(self, "controller", None), arguments), route.status)
+        except ReportNotFound as error:
+            self._send_json({"error": error.args[0]}, HTTPStatus.NOT_FOUND)
+        except (ModelError, ToolException) as error:
+            self._send_json({"error": str(error)}, HTTPStatus.BAD_GATEWAY)
+        except CatalogUnavailable as error:
+            self._send_json({"error": str(error)}, HTTPStatus.SERVICE_UNAVAILABLE)
+        except ValueError as error:
+            self._send_json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
         except Exception as error:
             self._send_error_json(error)
 
-    def _allow_settings(self) -> bool:
+    def _allow_local(self) -> bool:
         host = self.headers.get("Host", "")
         port = self.server.server_port
         if host in (f"localhost:{port}", f"127.0.0.1:{port}") and self.headers.get("Origin") in (None, f"http://{host}"):
             return True
-        self._send_json({"error": "로컬 대시보드에서 설정을 열어 주세요."}, HTTPStatus.FORBIDDEN)
+        self._send_json({"error": "로컬 대시보드에서 요청해 주세요."}, HTTPStatus.FORBIDDEN)
         return False
 
     def log_message(self, format: str, *args: object) -> None:

@@ -6,6 +6,7 @@ from urllib.request import Request, urlopen
 
 from config import GRAPHDB_REPOSITORY, INSPECTION_CHANNELS, PROJECT_ROOT
 from database import connect
+from report_queries import event_observations
 from sensor_reference import PHASE_CAP_SECONDS, compare_readings
 
 
@@ -35,20 +36,7 @@ def sensor_metadata():
 def get_event_sensors(as_of, event_id):
     with closing(connect()) as db:
         db.execute("BEGIN")
-        event = db.execute("""
-            SELECT e.start_time, s.confirmed_until
-            FROM inspection_event_snapshots s JOIN inspection_events e USING(event_id)
-            JOIN inspection_snapshots i USING(as_of)
-            WHERE s.as_of=? AND s.event_id=? AND i.completed=1
-              AND e.kind='score_above_threshold' AND s.confirmed_until<=s.as_of
-        """, (as_of, event_id)).fetchone()
-        if event is None:
-            raise KeyError(event_id)
-        columns = ", ".join(INSPECTION_CHANNELS)
-        rows = db.execute(f"""SELECT timestamp, {columns}, COMP, DV_eletric FROM raw_sensor_data
-                              WHERE timestamp BETWEEN datetime(?, ?) AND ? ORDER BY timestamp""",
-                          (event["start_time"], f"-{PHASE_CAP_SECONDS + 15} seconds", event["confirmed_until"]))
-        history = [dict(row) for row in rows]
+        event, history = event_observations(db, as_of, event_id, PHASE_CAP_SECONDS + 15)
     readings = [{key: row[key] for key in ("timestamp", *INSPECTION_CHANNELS)}
                 for row in history if row["timestamp"] >= event["start_time"]]
     return {"as_of": as_of, "event_id": event_id, **dict(event),

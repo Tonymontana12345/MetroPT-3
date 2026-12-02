@@ -419,3 +419,6 @@ h2 { margin: 0; font-size: 17px; letter-spacing: -.2px; }
 .sensor-point.outside { fill: #b83e27; stroke: white; stroke-width: 1; }
 .sensor-reference-key { white-space: pre-line; color: #364e63; background: #eef5fb; padding: 8px 10px; border-radius: 5px; }
 #eventSensorCharts .sensor-deviation { margin: 0 0 12px; color: #334c5e; font-variant-numeric: tabular-nums; }
+
+.report-reply { margin: 0 0 12px; white-space: pre-line; overflow-wrap: anywhere; }
+.report-reply small { display: block; color: #506774; margin-top: 4px; }

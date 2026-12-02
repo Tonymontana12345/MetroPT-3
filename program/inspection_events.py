@@ -1,9 +1,9 @@
 """Persist signal identities and immutable evidence for completed inspections."""
 from inspection_intervals import SignalRuns
-from score_rules import RULE_VERSION, WATCH_THRESHOLD
+from score_rules import RULE_VERSION, RULE_VERSIONS
 
 
-def store_inspection_events(db, as_of, period_start):
+def store_inspection_events(db, as_of, period_start, rule_version=RULE_VERSION):
     """Called within the transaction that publishes the inspection."""
     if db.execute("SELECT 1 FROM inspection_event_batches WHERE as_of=?", (as_of,)).fetchone():
         return
@@ -26,7 +26,7 @@ def store_inspection_events(db, as_of, period_start):
                  WHERE timestamp>? AND timestamp<=? ORDER BY timestamp""",
                  (previous_reading or "", reading_time))
         for ts, adjusted, comp_check, samples in rows:
-            above = adjusted is not None and adjusted >= WATCH_THRESHOLD
+            above = adjusted is not None and adjusted >= RULE_VERSIONS[rule_version].watch_threshold
             trackers["score_above_threshold"].observe(ts, above, None, gap=samples == 1)
             trackers["comp_check"].observe(ts, bool(comp_check), None, gap=samples == 1)
 
@@ -46,7 +46,7 @@ def store_inspection_events(db, as_of, period_start):
                     (event_id, kind, run["start"], end, run["closed_at"], run["end_reason"], as_of))
 
     db.execute("""INSERT INTO inspection_event_batches(as_of,reading_time,period_start,rule_version)
-                  VALUES (?,?,?,?)""", (as_of, reading_time, period_start, RULE_VERSION))
+                  VALUES (?,?,?,?)""", (as_of, reading_time, period_start, rule_version))
     if reading_time:
         # A newer canonical closure must never leak into an older report.
         db.execute("""INSERT INTO inspection_event_snapshots

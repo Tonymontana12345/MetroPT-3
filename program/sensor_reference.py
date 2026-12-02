@@ -12,6 +12,7 @@ from database import INSERT_COLUMNS, iter_replay_rows
 REFERENCE_START = "2020-04-01 00:00:00"
 REFERENCE_END = "2020-04-10 23:59:59"
 PHASE_CAP_SECONDS = 600
+MAX_GAP_SECONDS = 15
 MIN_SAMPLES = 100
 LOW_PCT, HIGH_PCT = 2.5, 97.5
 
@@ -30,7 +31,7 @@ def operating_phases(rows):
     for row in rows:
         now = datetime.fromisoformat(row["timestamp"])
         flags = valve_state(row)
-        if previous_time is None or not 0 < (now - previous_time).total_seconds() <= 15:
+        if previous_time is None or not 0 < (now - previous_time).total_seconds() <= MAX_GAP_SECONDS:
             since, observed_switch = now, False
         elif flags != previous_flags:
             since, observed_switch = now, True
@@ -70,6 +71,38 @@ def reference_groups(path, file_version):
     return result, trends
 
 
+def oil_above_runs(observations):
+    """Measure only spans between consecutive confirmed above-limit readings."""
+    runs = []
+    active = None
+    previous = None
+    for timestamp, excess in observations:
+        now = datetime.fromisoformat(timestamp)
+        if active:
+            if not 0 < (now - previous).total_seconds() <= MAX_GAP_SECONDS:
+                active["end_reason"] = "gap"
+                active = None
+            elif excess is None or excess <= 0:
+                active["end_reason"] = "no_reference" if excess is None else "within_limit"
+                active = None
+        if excess is not None and excess > 0:
+            if active is None:
+                start = now
+                active = {"start": timestamp, "last_above": timestamp, "samples": 1,
+                          "observed_seconds": None, "max_above": excess,
+                          "end_reason": "last_observation"}
+                runs.append(active)
+            else:
+                active["last_above"] = timestamp
+                active["samples"] += 1
+                active["observed_seconds"] = int((now - start).total_seconds())
+                active["max_above"] = max(active["max_above"], excess)
+        previous = now
+    longest = max((r["observed_seconds"] for r in runs if r["observed_seconds"] is not None),
+                  default=None)
+    return {"count": len(runs), "longest_observed_seconds": longest, "runs": runs}
+
+
 def compare_readings(rows, event_start):
     message = None
     try:
@@ -79,6 +112,7 @@ def compare_readings(rows, event_start):
         message = "4월 기준 자료를 읽을 수 없습니다."
     phases = []
     used = {}
+    oil_observations = []
     summary = {name: {"compared": 0, "above": 0, "below": 0, "max_above": 0, "max_below": 0}
                for name in INSPECTION_CHANNELS}
     for row, phase in operating_phases(rows):
@@ -87,13 +121,15 @@ def compare_readings(rows, event_start):
         state = valve_state(row)
         key = phase or (f"{state}/?" if state else None)
         phases.append(key)
-        if state not in states:
-            continue
-        group = states[state]
-        if key not in used:
+        group = states.get(state)
+        if group and key not in used:
             used[key] = {**group, "median": trends.get(phase, {})}
-        for name, (low, high) in group["limits"].items():
+        limits = group["limits"] if group else {}
+        oil_excess = None
+        for name, (low, high) in limits.items():
             value = round(row[name], 10)
+            if name == "Oil_temperature":
+                oil_excess = round(value - high, 10)
             stats = summary[name]
             stats["compared"] += 1
             if value > high:
@@ -102,6 +138,8 @@ def compare_readings(rows, event_start):
             elif value < low:
                 stats["below"] += 1
                 stats["max_below"] = max(stats["max_below"], round(low - value, 10))
+        oil_observations.append((row["timestamp"], oil_excess))
     return {"method": "fixed_valve_state", "start": REFERENCE_START[:10], "end": REFERENCE_END[:10],
             "percentiles": [LOW_PCT, HIGH_PCT], "min_samples": MIN_SAMPLES,
-            "phases": phases, "groups": used, "summary": summary, "message": message}
+            "phases": phases, "groups": used, "summary": summary, "message": message,
+            "oil_above_runs": oil_above_runs(oil_observations)}

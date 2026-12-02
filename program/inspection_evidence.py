@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta
 
 from inspection_intervals import interval_history  # Preserve the original import path.
-from score_rules import ALARM_THRESHOLD, WATCH_THRESHOLD, update_score_timers
+from score_rules import ACTIVE_RULES, update_score_timers
 
 
 def comp_evidence(db, timestamp):
@@ -23,7 +23,7 @@ def comp_evidence(db, timestamp):
     return {'start': previous[0], 'seconds': int(duration.total_seconds()), 'flips': flips}
 
 
-def report_evidence(db, chart_start, reading_time):
+def report_evidence(db, chart_start, reading_time, rules=ACTIVE_RULES):
     if not reading_time:
         return []
     # Both timers and the displayed alert are clear at this boundary. Walk back
@@ -32,7 +32,7 @@ def report_evidence(db, chart_start, reading_time):
         SELECT timestamp FROM inspection_readings WHERE timestamp < ? AND
           (samples=1 OR (comp_check=0 AND (adjusted IS NULL OR adjusted<?)))
         ORDER BY timestamp DESC LIMIT 1
-    """, (chart_start, WATCH_THRESHOLD)).fetchone()
+    """, (chart_start, rules.watch_threshold)).fetchone()
     rows = db.execute("""
         SELECT timestamp, samples, level, cnn, adjusted, score_time, comp_check
         FROM inspection_readings WHERE timestamp>=? AND timestamp<=? ORDER BY timestamp
@@ -47,7 +47,7 @@ def report_evidence(db, chart_start, reading_time):
             timers.clear()
             ranges.clear()
             previous_level = None
-        update_score_timers(timers, adjusted, t, ts == score_time)
+        update_score_timers(timers, adjusted, t, ts == score_time, rules)
         for name in ('watch', 'alarm'):
             start = timers.get(name + '_start')
             if start is None:
@@ -65,7 +65,7 @@ def report_evidence(db, chart_start, reading_time):
                 name = 'alarm' if level == '경보' else 'watch'
                 score = None
                 if timers.get(name):
-                    score = dict(ranges[name], threshold=ALARM_THRESHOLD if name == 'alarm' else WATCH_THRESHOLD,
+                    score = dict(ranges[name], threshold=rules.alarm_threshold if name == 'alarm' else rules.watch_threshold,
                                  seconds=t - timers[name + '_start'])
                 events.append({'level': level, 'previous_level': previous_level, 'start': ts,
                                'score': score, 'cnn': cnn, 'adjusted': adjusted,

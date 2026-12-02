@@ -4,6 +4,7 @@ import os
 import re
 import tempfile
 import threading
+from dataclasses import dataclass, field
 from io import StringIO
 from pathlib import Path
 from dotenv.parser import parse_stream
@@ -52,6 +53,26 @@ def _public(values):
 def read_settings():
     with _lock:
         return _public(_read_env()[1])
+
+
+@dataclass(frozen=True)
+class ModelSettings:
+    provider: str
+    model: str
+    api_key: str = field(repr=False)
+
+
+def read_model_settings():
+    """Resolve one server-side credential snapshot for the entire question."""
+    with _lock:
+        _, values = _read_env()
+        public = _public(values)
+        provider = public["provider"]
+        env = ENV_KEYS.get(provider)
+        key = (values.get(env) or os.getenv(env)) if env else None
+        if not key or not public["model"]:
+            raise ValueError("설정 버튼에서 제공자, 모델 ID와 API 키를 먼저 저장해 주세요.")
+        return ModelSettings(provider, public["model"], key)
 
 
 def save_settings(payload):

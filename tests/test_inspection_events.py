@@ -1,5 +1,6 @@
 """Event identity and as-of evidence through the production SQLite finish path."""
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 import sqlite3
@@ -10,7 +11,10 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "program"))
 import database as db
+from score_rules import ACTIVE_RULES, RULE_VERSIONS
+from report_tools import get_report_verdict
 from event_sensors import get_event_sensors
+from report_chat import receive_question
 
 
 def stamp(seconds):
@@ -50,6 +54,70 @@ class InspectionEventsTest(unittest.TestCase):
 
     def events(self, sec):
         return db.get_inspection_report(stamp(sec))['event_snapshots']
+
+    def test_chat_receives_report_or_event_only_within_selected_snapshot(self):
+        self.finish(5)
+        self.reading(10, 82)
+        self.finish(20)
+        event_id = self.events(20)[0]["event_id"]
+        question = {"question": " 이번 점검 결과는? ", "as_of": stamp(5)}
+        self.assertEqual(receive_question(question), {"status": "received", "question": "이번 점검 결과는?",
+                                                      "as_of": stamp(5), "event_id": None})
+        with self.assertRaises(KeyError):
+            receive_question({**question, "event_id": event_id})
+        with self.assertRaises(KeyError):
+            receive_question({**question, "as_of": stamp(99)})
+        receipt = receive_question({**question, "as_of": stamp(20), "event_id": event_id})
+        self.assertEqual((receipt["as_of"], receipt["event_id"]), (stamp(20), event_id))
+        for invalid in ([], {"question": " "}, {"question": "x"*2001}, {"as_of": " "}, {"event_id": 1}):
+            with self.subTest(invalid=type(invalid)), self.assertRaises(ValueError):
+                receive_question({**question, **invalid} if isinstance(invalid, dict) else invalid)
+
+    def test_compare_only_completed_reports_and_snapshot_durations(self):
+        self.reading(0, 79)
+        self.reading(10, 82)
+        self.finish(12)
+        self.assertIsNone(db.compare_previous_report(stamp(12))["previous"])
+        with db.connect() as conn:
+            conn.execute("INSERT INTO inspection_snapshots(as_of) VALUES (?)", (stamp(16),))
+        with self.assertRaises(KeyError):
+            db.compare_previous_report(stamp(16))
+        self.reading(20, 79)
+        self.reading(30, 82, comp=True)
+        self.finish(32)
+        self.reading(40, 83)
+        self.finish(42)
+        result = db.compare_previous_report(stamp(32))
+        self.assertEqual(result["previous"], {"as_of": stamp(12), "period_level": "정상", "above_80_count": 1})
+        self.assertEqual(result["current"], {"as_of": stamp(32), "period_level": "주의", "above_80_count": 2})
+        self.assertEqual((result["new_count"], result["new_start_times"]), (1, [stamp(30)]))
+        event, = result["shared_events"]
+        self.assertEqual((event["previous_seconds"], event["current_seconds"], event["added_seconds"]), (0, 10, 10))
+        self.assertEqual(event["current_until"], stamp(20))
+        self.finish(44)
+        unchanged = db.compare_previous_report(stamp(44))
+        self.assertEqual((unchanged["new_count"], unchanged["shared_events"][0]["added_seconds"]), (0, 0))
+
+    def test_report_verdict_and_evidence_use_the_saved_rule_version(self):
+        self.finish(1)
+        self.reading(10, 85)
+        self.finish(12)
+        version = "test-saved-rules"
+        historical = replace(ACTIVE_RULES, watch_threshold=84, observe_runs=1)
+        with patch.dict(RULE_VERSIONS, {version: historical}):
+            with db.connect() as conn:
+                conn.execute("UPDATE inspection_event_batches SET rule_version=? WHERE as_of=?", (version, stamp(12)))
+                conn.execute("UPDATE inspection_period_results SET period_level='주의' WHERE as_of=?", (stamp(12),))
+            screen = db.get_inspection_report(stamp(12))
+            chat = get_report_verdict.invoke({"as_of": stamp(12)})
+            compare = db.compare_previous_report(stamp(12))
+            self.assertEqual([screen["period_level"], chat["period_level"], compare["current"]["period_level"]], ["주의"] * 3)
+            self.assertEqual((screen["rule_version"], screen["rules"]["watch_threshold"], chat["rules"]["observe_runs"]),
+                             (version, 84, 1))
+            with db.connect() as conn:
+                conn.execute("DELETE FROM inspection_period_results WHERE as_of=?", (stamp(12),))
+            self.assertEqual(db.get_inspection_report(stamp(12))["period_level"], "관찰")
+            self.assertEqual(db.compare_previous_report(stamp(12))["current"]["period_level"], "관찰")
 
     def test_same_event_across_inspections_and_restart(self):
         self.reading(0, 79)

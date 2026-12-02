@@ -1,7 +1,7 @@
 """Identify contiguous score and alert intervals within one inspection period."""
 from datetime import datetime
 
-from score_rules import WATCH_THRESHOLD, period_level
+from score_rules import ACTIVE_RULES, period_level
 
 
 class SignalRuns:
@@ -39,16 +39,16 @@ class SignalRuns:
         return self.finished
 
 
-def interval_history(db, start, end, *, include_series=True):
+def interval_history(db, start, end, *, include_series=True, rules=ACTIVE_RULES):
     columns = "timestamp, cnn, adjusted, level, samples"
     before = db.execute(f"""SELECT {columns} FROM inspection_readings WHERE timestamp<?
                             ORDER BY timestamp DESC LIMIT 1""", (start,)).fetchone()
     rows = db.execute(f"""SELECT {columns} FROM inspection_readings WHERE timestamp BETWEEN ? AND ?
                           ORDER BY timestamp""", (start, end))
-    return summarize_interval(rows, before, start, include_series=include_series)
+    return summarize_interval(rows, before, start, include_series=include_series, rules=rules)
 
 
-def summarize_interval(rows, before, start, *, include_series):
+def summarize_interval(rows, before, start, *, include_series, rules=ACTIVE_RULES):
     """Use the saved readings and carry-in state for both verdicts and reports."""
     series, alerts = [], []
     score_runs = SignalRuns()
@@ -66,7 +66,7 @@ def summarize_interval(rows, before, start, *, include_series):
         ts, cnn, adjusted, level, samples = row
         if last_time is None and before is not None and samples != 1:
             # Clip a state already in progress to the left edge of the graph.
-            if ts > start and before["adjusted"] is not None and before["adjusted"] >= WATCH_THRESHOLD:
+            if ts > start and before["adjusted"] is not None and before["adjusted"] >= rules.watch_threshold:
                 score_runs.resume(start, start, before["level"], continued=True)
             if before["level"] in ("주의", "경보") and (ts > start or level == before["level"]):
                 active = {"level": before["level"], "start": start, "continued": True}
@@ -85,7 +85,7 @@ def summarize_interval(rows, before, start, *, include_series):
         if not active and level in ("주의", "경보"):
             active = {"level": level, "start": ts, "continued": False}
             alerts.append(active)
-        above = adjusted is not None and adjusted >= WATCH_THRESHOLD
+        above = adjusted is not None and adjusted >= rules.watch_threshold
         score_runs.observe(ts, above, level, gap=samples == 1, continued=ts == start)
         last_time = ts
         has_scores = has_scores or adjusted is not None
@@ -96,6 +96,6 @@ def summarize_interval(rows, before, start, *, include_series):
     runs = score_runs.segments()
 
     carried_high = bool(runs and runs[0]["continued"])
-    return {"series": series, "alerts": alerts, "above_80_runs": runs, "period_level": period_level(alerts, len(runs), has_scores),
+    return {"series": series, "alerts": alerts, "above_80_runs": runs, "period_level": period_level(alerts, len(runs), has_scores, rules),
             "above_80_entries": len(runs) - int(carried_high),
             "above_80_carried": carried_high}
